@@ -193,7 +193,7 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                           borderRadius: BorderRadius.circular(12),
                           onTap: compose,
                           child: Row(children: [
-                            SocialImage(profile?['photo_path'] as String?, avatar: true),
+                            SocialImage((profile?['photo'] as Json?)?['path'] as String?, avatar: true),
                             const SizedBox(width: 12),
                             const Expanded(child: Text('What’s on your mind?', style: TextStyle(color: Brand.muted))),
                           ]),
