@@ -106,6 +106,12 @@ void main() {
       expect(find.text('@test_member'), findsOneWidget);
       await tester.tap(find.byTooltip('Account settings'));
       await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Account notices'), findsOneWidget);
+      expect(find.text('Sign out'), findsOneWidget);
+      expect(find.text('Check status'), findsNothing);
+      await tester.tap(find.text('Account status'));
+      await tester.pumpAndSettle();
       expect(find.text('Check status'), findsOneWidget);
       expect(find.text('Eligibility review'), findsNothing);
     },
