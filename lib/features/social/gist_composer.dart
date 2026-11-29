@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -27,6 +28,9 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   String? _error;
   double? _progress;
   String? _draftKey;
+  Timer? _draftTimer;
+  Future<void> _draftWrites = Future.value();
+  String? _draftToken;
   String? _submissionId;
   String? _submissionContent;
 
@@ -53,6 +57,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
     try {
       if (!mounted) return;
       final repo = ref.read(authRepositoryProvider);
+      final token = await repo.storage.read(key: AuthRepository.key);
       final profile = await ref.read(socialData('me/profile').future);
       final id = recordId(profile['user_id']);
       if (id == null || !mounted) return;
@@ -60,7 +65,8 @@ class _GistComposerState extends ConsumerState<GistComposer> {
       final raw = await repo.storage.read(key: key);
       if (!mounted) return;
       final current = await ref.read(socialData('me/profile').future);
-      if (!mounted || recordId(current['user_id']) != id) return;
+      if (!mounted || recordId(current['user_id']) != id || await repo.storage.read(key: AuthRepository.key) != token || !mounted) return;
+      _draftToken = token;
       _draftKey = key;
       if (raw != null) {
         final draft = jsonDecode(raw) as Map;
@@ -77,11 +83,34 @@ class _GistComposerState extends ConsumerState<GistComposer> {
     }
   }
 
+  void _queueDraft() {
+    if (_draftKey == null || _draftToken == null || widget.post != null) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 350), _persistDraft);
+  }
+
+  void _persistDraft() {
+    if (!mounted || _draftKey == null || _draftToken == null) return;
+    final repo = ref.read(authRepositoryProvider);
+    final key = _draftKey!;
+    final token = _draftToken;
+    final payload = jsonEncode({'body': _text, 'visibility': _visibility});
+    _draftWrites = _draftWrites.then((_) async {
+      if (await repo.storage.read(key: AuthRepository.key) == token) {
+        await repo.storage.write(key: key, value: payload);
+      }
+    }).catchError((Object error) {
+      if (mounted) setState(() => _error = 'Could not automatically save your text draft.');
+    });
+  }
+
   Future<void> _keepDraft() async {
     if (_busy || _draftKey == null) return;
     setState(() => _busy = true);
     try {
       final repo = ref.read(authRepositoryProvider);
+      _draftTimer?.cancel();
+      await _draftWrites;
       final profile = await repo.accountData('me/profile');
       if (_draftKey != 'gist_draft_v1_${recordId(profile['user_id'])}') throw StateError('Account changed');
       await repo.storage.write(key: _draftKey!, value: jsonEncode({'body': _text, 'visibility': _visibility}));
@@ -140,6 +169,8 @@ class _GistComposerState extends ConsumerState<GistComposer> {
     });
     try {
       final repo = ref.read(authRepositoryProvider);
+      _draftTimer?.cancel();
+      await _draftWrites;
       final id = recordId(widget.post?['id']);
       final content = jsonEncode([_text.trim(), _visibility, _images.map((image) => image.path).toList()]);
       if (id == null && (_submissionId == null || _submissionContent != content)) {
@@ -198,6 +229,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
     _cancel.cancel();
     super.dispose();
   }
@@ -220,7 +252,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
                 maxLines: 5,
                 maxLength: _bodyLimit,
                 decoration: const InputDecoration(labelText: 'Your gist'),
-                onChanged: (value) => setState(() => _text = value),
+                onChanged: (value) { setState(() => _text = value); _queueDraft(); },
               ),
               DropdownButtonFormField<String>(
                 initialValue: _visibility,
@@ -238,7 +270,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
                 onChanged: _busy
                     ? null
                     : (value) {
-                        if (value != null) setState(() => _visibility = value);
+                        if (value != null) { setState(() => _visibility = value); _queueDraft(); }
                       },
               ),
               for (final image in items(widget.post?['images']))
@@ -322,7 +354,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
         TextButton(
           onPressed: _busy ? null : () async {
             if (_text.trim().isNotEmpty || _images.isNotEmpty) {
-              if (!await confirmAction(context, 'Close without saving current changes?') || !mounted) return;
+              if (!await confirmAction(context, 'Close composer? Your text draft may be saved automatically. Unpublished photos will not be kept.') || !mounted) return;
             }
             if (context.mounted) Navigator.pop(context);
           },
