@@ -509,6 +509,7 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
   final _older = <Json>[];
   String? _cursor;
   bool _paged = false, _pending = false, _loadingOlder = false;
+  int _privacyGeneration = 0;
   int get _id => recordId(_post['id'])!;
   String get _thread => 'posts/$_id/comments';
 
@@ -520,12 +521,13 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
 
   Future<void> _more(String cursor) async {
     if (_loadingOlder) return;
+    final generation = _privacyGeneration;
     setState(() => _loadingOlder = true);
     try {
       final result = await ref
           .read(authRepositoryProvider)
           .accountData(_thread, query: {'cursor': cursor});
-      if (mounted) {
+      if (mounted && generation == _privacyGeneration) {
         setState(() {
           _paged = true;
           _cursor = result['next_cursor'] as String?;
@@ -597,8 +599,26 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
         _sync(next.value);
       }
     });
+    ref.listen(relationshipRevision, (_, _) {
+      setState(() {
+        _privacyGeneration++;
+        _older.clear();
+        _paged = false;
+        _cursor = null;
+      });
+    });
+    final access = ref.watch(socialData('posts/$_id'));
     final comments = ref.watch(socialData(_thread));
-    final next = _paged ? _cursor : comments.value?['next_cursor'] as String?;
+    if (access.isLoading || access.hasError || !access.hasValue) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Gist Trail')),
+        body: access.hasError
+          ? BrandState('Gist unavailable', 'This gist may no longer be accessible.',
+              action: BrandButton('Retry', onPressed: () => ref.invalidate(socialData('posts/$_id'))))
+          : const BrandSkeleton(),
+      );
+    }
+    final next = comments.isLoading || comments.hasError ? null : (_paged ? _cursor : comments.value?['next_cursor'] as String?);
     return Scaffold(
       appBar: AppBar(title: const Text('Gist Trail')),
       body: ListView(
@@ -632,7 +652,7 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
               'Retry replies',
               onPressed: () => ref.invalidate(socialData(_thread)),
             ),
-          if (comments.hasValue)
+          if (comments.hasValue && !comments.isLoading && !comments.hasError)
             for (final entry in [...items(comments.value?['items']), ..._older])
               ListTile(
                 contentPadding: EdgeInsets.zero,
