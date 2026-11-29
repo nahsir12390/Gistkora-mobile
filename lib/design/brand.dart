@@ -172,7 +172,11 @@ class BrandCard extends StatelessWidget {
       border: Border.all(color: Brand.border),
       boxShadow: Brand.shadow,
     ),
-    child: child,
+    child: Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(Brand.radius),
+      child: child,
+    ),
   );
 }
 
