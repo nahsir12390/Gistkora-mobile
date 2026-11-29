@@ -1,0 +1,627 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/network.dart';
+import '../../design/brand.dart';
+import '../auth/session.dart';
+import 'gist_composer.dart';
+import 'profiles.dart';
+import 'social_api.dart';
+
+final homeDataProvider = FutureProvider.autoDispose
+    .family<Json, (String, String?)>((ref, request) {
+      ref.watch(sessionProvider);
+      final cancel = CancelToken();
+      ref.onDispose(cancel.cancel);
+      return ref
+          .watch(authRepositoryProvider)
+          .accountData(
+            request.$1,
+            query: request.$2 == null ? null : {'cursor': request.$2},
+            cancel: cancel,
+          );
+    }, retry: (_, _) => null);
+
+class SocialFeed extends ConsumerStatefulWidget {
+  const SocialFeed({super.key, this.path = 'feed', this.title = 'Home'});
+  final String path, title;
+
+  @override
+  ConsumerState<SocialFeed> createState() => _SocialFeedState();
+}
+
+class _SocialFeedState extends ConsumerState<SocialFeed> {
+  final _scroll = ScrollController();
+  final _more = <Json>[];
+  final _changes = <int, Json?>{};
+  CancelToken? _cancel;
+  String? _next, _error;
+  bool _pagingStarted = false;
+  bool get _home => widget.path == 'feed';
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_nearEnd);
+  }
+
+  void _nearEnd() {
+    if (_scroll.position.extentAfter < 300 && _error == null) _loadMore();
+  }
+
+  Future<void> _loadMore() async {
+    if (_cancel != null) return;
+    final first = ref.read(homeDataProvider((widget.path, null))).value;
+    final cursor = _pagingStarted ? _next : first?['next_cursor'] as String?;
+    if (cursor == null) return;
+    final cancel = CancelToken();
+    setState(() {
+      _cancel = cancel;
+      _error = null;
+    });
+    try {
+      final page = await ref
+          .read(authRepositoryProvider)
+          .accountData(widget.path, query: {'cursor': cursor}, cancel: cancel);
+      if (mounted && !cancel.isCancelled) {
+        setState(() {
+          _pagingStarted = true;
+          _next = page['next_cursor'] == cursor
+              ? null
+              : page['next_cursor'] as String?;
+          _more.addAll(items(page['items']));
+        });
+      }
+    } catch (error) {
+      if (mounted && !cancel.isCancelled) {
+        setState(() => _error = socialError(error));
+      }
+    } finally {
+      if (mounted && identical(cancel, _cancel)) setState(() => _cancel = null);
+    }
+  }
+
+  Future<void> _refresh() async {
+    _cancel?.cancel();
+    setState(() {
+      _cancel = null;
+      _more.clear();
+      _changes.clear();
+      _pagingStarted = false;
+      _next = null;
+      _error = null;
+    });
+    final provider = homeDataProvider((widget.path, null));
+    ref.invalidate(provider);
+    try {
+      await ref.read(provider.future);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _cancel?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = homeDataProvider((widget.path, null));
+    ref.listen(provider, (previous, next) {
+      if (next.hasValue && !identical(previous?.value, next.value)) {
+        _cancel?.cancel();
+        _cancel = null;
+        _more.clear();
+        _changes.clear();
+        _pagingStarted = false;
+        _next = null;
+        _error = null;
+      }
+      if (next.error case ApiFailure(status: 401)) {
+        ref.invalidate(sessionProvider);
+      }
+    });
+    final state = ref.watch(provider);
+    final page = state.value;
+    final limitPage = _home
+        ? page
+        : ref.watch(homeDataProvider(('feed', null))).value;
+    final limits = limitPage?['limits'] as Json?;
+    final rows = <int, Json>{};
+    for (final post in [...items(page?['items']), ..._more]) {
+      final id = recordId(post['id']);
+      if (id != null && (!_changes.containsKey(id) || _changes[id] != null)) {
+        rows[id] = _changes[id] ?? post;
+      }
+    }
+    final profile = _home ? ref.watch(socialData('me/profile')).value : null;
+    final displayName = (profile?['display_name'] as String?)?.trim();
+    final posts = rows.values.toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: _home
+            ? Image.asset(Brand.logo, width: 126, semanticLabel: 'GistKora')
+            : Text(widget.title),
+      ),
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView.builder(
+          key: PageStorageKey(widget.path),
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          itemCount: posts.length + 2,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              if (!_home) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (displayName != null && displayName.isNotEmpty)
+                      Text(
+                        'Hi, ${displayName.split(' ').first} 👋',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    Text(
+                      'What’s the gist today?',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                    const SizedBox(height: 10),
+                    BrandButton(
+                      'Share a gist',
+                      icon: Icons.edit_outlined,
+                      onPressed: () async {
+                        final posted = await showDialog<bool>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => GistComposer(limits ?? const {}),
+                        );
+                        if (posted == true && mounted) {
+                          socialMessage(this.context, 'Gist published.');
+                          await _refresh();
+                          if (_scroll.hasClients) _scroll.jumpTo(0);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              );
+            }
+            if (index <= posts.length) {
+              final post = posts[index - 1];
+              final id = recordId(post['id'])!;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: GistCard(
+                  post,
+                  key: ValueKey(id),
+                  limits: limits ?? const {},
+                  onChange: (next) => setState(() => _changes[id] = next),
+                ),
+              );
+            }
+            if (state.isLoading && posts.isEmpty) return const BrandSkeleton();
+            if (state.hasError && posts.isEmpty) {
+              return BrandState(
+                'Couldn’t load gists',
+                socialError(state.error!),
+                action: BrandButton('Retry', onPressed: _refresh),
+              );
+            }
+            if (posts.isEmpty) {
+              return const BrandState(
+                'No gists yet',
+                'Start the conversation with a gist.',
+                icon: Icons.forum_outlined,
+              );
+            }
+            if (_cancel != null) return const BrandSkeleton();
+            if (_error != null) {
+              return BrandState(
+                'Couldn’t load more',
+                _error!,
+                action: BrandButton('Retry', onPressed: _loadMore),
+              );
+            }
+            if ((_pagingStarted ? _next : page?['next_cursor']) != null) {
+              return BrandButton(
+                'Load more',
+                secondary: true,
+                onPressed: _loadMore,
+              );
+            }
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class GistCard extends ConsumerStatefulWidget {
+  const GistCard(
+    this.post, {
+    super.key,
+    required this.limits,
+    required this.onChange,
+    this.details = false,
+  });
+  final Json post, limits;
+  final ValueChanged<Json?> onChange;
+  final bool details;
+
+  @override
+  ConsumerState<GistCard> createState() => _GistCardState();
+}
+
+class _GistCardState extends ConsumerState<GistCard> {
+  Json? _optimistic;
+  bool _busy = false;
+  Json get _post => _optimistic ?? widget.post;
+  int get _id => recordId(widget.post['id'])!;
+  AuthRepository get _repo => ref.read(authRepositoryProvider);
+
+  Future<void> _like() async {
+    if (_busy) return;
+    final liked = _post['liked'] == true;
+    final previous = _post;
+    final nextCount =
+        ((recordId(previous['like_count']) ?? 0) + (liked ? -1 : 1)).clamp(
+          0,
+          1 << 31,
+        );
+    setState(() {
+      _busy = true;
+      _optimistic = {...previous, 'liked': !liked, 'like_count': nextCount};
+    });
+    try {
+      final result = await _repo.accountData(
+        'posts/$_id/like',
+        method: liked ? 'DELETE' : 'POST',
+      );
+      if (mounted) widget.onChange({...previous, ...result});
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _optimistic = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _option(String action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      switch (action) {
+        case 'edit':
+          final saved = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => GistComposer(widget.limits, post: _post),
+          );
+          if (saved != true || !mounted) return;
+          final updated = await _repo.accountData('posts/$_id');
+          if (mounted) widget.onChange(updated);
+        case 'delete':
+          if (!await confirmAction(context, 'Delete this gist?') || !mounted) {
+            return;
+          }
+          await _repo.accountData('posts/$_id', method: 'DELETE');
+          if (mounted) widget.onChange(null);
+        case 'report':
+          final reason = await reportReason(context);
+          if (reason == null || !mounted) return;
+          await _repo.accountData(
+            'posts/$_id/report',
+            method: 'POST',
+            body: {'reason': reason},
+          );
+          if (mounted) socialMessage(context, 'Report submitted.');
+      }
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _details() {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => GistDetails(_post, widget.limits, widget.onChange),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final author = _post['author'] as Json?;
+    final owner = _post['is_owner'] == true;
+    final username = author?['username'] as String?;
+    final rawTimestamp = _post['created_at']?.toString() ?? '';
+    final parsedTimestamp = DateTime.tryParse(
+      RegExp(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$').hasMatch(rawTimestamp)
+          ? '${rawTimestamp.replaceFirst(' ', 'T')}Z'
+          : rawTimestamp,
+    )?.toLocal();
+    final locale = MaterialLocalizations.of(context);
+    final date = parsedTimestamp == null
+        ? ''
+        : '${locale.formatShortDate(parsedTimestamp)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(parsedTimestamp))}';
+    final liked = _post['liked'] == true;
+    return BrandCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: SocialImage(
+              author?['photo_path'] as String?,
+              avatar: true,
+            ),
+            title: Text(
+              author?['display_name'] as String? ?? 'GistKora member',
+            ),
+            subtitle: Text(
+              [
+                if (username != null) '@$username',
+                if (date.isNotEmpty) date,
+              ].join(' · '),
+            ),
+            onTap: username == null || owner
+                ? null
+                : () => openPublicProfile(context, username),
+            trailing: PopupMenuButton<String>(
+              enabled: !_busy,
+              onSelected: _option,
+              itemBuilder: (_) => owner
+                  ? const [
+                      PopupMenuItem(value: 'edit', child: Text('Edit gist')),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete gist'),
+                      ),
+                    ]
+                  : const [
+                      PopupMenuItem(
+                        value: 'report',
+                        child: Text('Report gist'),
+                      ),
+                    ],
+            ),
+          ),
+          if (_post['visibility'] case final String visibility)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: BrandChip(switch (visibility) {
+                'private' => 'Only me',
+                'connections' => 'Connections',
+                _ => 'Public',
+              }),
+            ),
+          if (_post['body'] case final String body)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(body),
+            ),
+          for (final image in items(_post['images']))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SocialImage(image['path'] as String?),
+            ),
+          Wrap(
+            spacing: 5,
+            children: [
+              TextButton.icon(
+                onPressed: _busy ? null : _like,
+                icon: Icon(liked ? Icons.favorite : Icons.favorite_border),
+                label: Text('${_post['like_count'] ?? 0} likes'),
+              ),
+              TextButton.icon(
+                onPressed: widget.details ? null : _details,
+                icon: const Icon(Icons.chat_bubble_outline),
+                label: Text('${_post['comment_count'] ?? 0} replies'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class GistDetails extends ConsumerStatefulWidget {
+  const GistDetails(this.initial, this.limits, this.onChange, {super.key});
+  final Json initial, limits;
+  final ValueChanged<Json?> onChange;
+  @override
+  ConsumerState<GistDetails> createState() => _GistDetailsState();
+}
+
+class _GistDetailsState extends ConsumerState<GistDetails> {
+  late Json _post = widget.initial;
+  final _comment = TextEditingController();
+  final _older = <Json>[];
+  String? _cursor;
+  bool _paged = false, _pending = false, _loadingOlder = false;
+  int get _id => recordId(_post['id'])!;
+  String get _thread => 'posts/$_id/comments';
+
+  @override
+  void dispose() {
+    _comment.dispose();
+    super.dispose();
+  }
+
+  Future<void> _more(String cursor) async {
+    if (_loadingOlder) return;
+    setState(() => _loadingOlder = true);
+    try {
+      final result = await ref
+          .read(authRepositoryProvider)
+          .accountData(_thread, query: {'cursor': cursor});
+      if (mounted) {
+        setState(() {
+          _paged = true;
+          _cursor = result['next_cursor'] as String?;
+          _older.addAll(items(result['items']));
+        });
+      }
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
+  Future<void> _commentAction(String action, [int? id]) async {
+    if (_pending || (action == 'add' && _comment.text.trim().isEmpty)) return;
+    setState(() => _pending = true);
+    try {
+      final repo = ref.read(authRepositoryProvider);
+      if (action == 'report') {
+        final reason = await reportReason(context);
+        if (reason == null || !mounted) return;
+        await repo.accountData(
+          'comments/$id/report',
+          method: 'POST',
+          body: {'reason': reason},
+        );
+        if (mounted) socialMessage(context, 'Report submitted.');
+        return;
+      }
+      if (action == 'delete' &&
+          (!await confirmAction(context, 'Delete this reply?') || !mounted)) {
+        return;
+      }
+      await repo.accountData(
+        action == 'add' ? _thread : 'comments/$id',
+        method: action == 'add' ? 'POST' : 'DELETE',
+        body: action == 'add' ? {'body': _comment.text.trim()} : null,
+      );
+      if (!mounted) return;
+      if (action == 'add') _comment.clear();
+      ref.invalidate(socialData(_thread));
+      setState(() {
+        _older.clear();
+        _paged = false;
+        _cursor = null;
+      });
+      final updated = await repo.accountData('posts/$_id');
+      if (mounted) _sync(updated);
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _pending = false);
+    }
+  }
+
+  void _sync(Json? post) {
+    widget.onChange(post);
+    if (post == null) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _post = post);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(socialData('posts/$_id'), (_, next) {
+      if (next.hasValue && !_pending) {
+        _sync(next.value);
+      }
+    });
+    final comments = ref.watch(socialData(_thread));
+    final next = _paged ? _cursor : comments.value?['next_cursor'] as String?;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Gist Trail')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          GistCard(
+            _post,
+            limits: widget.limits,
+            details: true,
+            onChange: _sync,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'The conversation',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _comment,
+            enabled: !_pending,
+            maxLength: recordId(widget.limits['comment']) ?? 1000,
+            decoration: const InputDecoration(labelText: 'Write a reply'),
+          ),
+          BrandButton(
+            'Reply',
+            onPressed: _pending ? null : () => _commentAction('add'),
+          ),
+          if (comments.isLoading) const BrandSkeleton(),
+          if (comments.hasError)
+            BrandButton(
+              'Retry replies',
+              onPressed: () => ref.invalidate(socialData(_thread)),
+            ),
+          if (comments.hasValue)
+            for (final entry in [...items(comments.value?['items']), ..._older])
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: SocialImage(
+                  (entry['author'] as Json?)?['photo_path'] as String?,
+                  avatar: true,
+                ),
+                title: Text(
+                  (entry['author'] as Json?)?['display_name'] as String? ??
+                      'GistKora member',
+                ),
+                subtitle: Text(entry['body'] as String? ?? ''),
+                onTap: switch ((entry['author'] as Json?)?['username']) {
+                  final String handle when entry['is_owner'] != true =>
+                    () => openPublicProfile(context, handle),
+                  _ => null,
+                },
+                trailing: PopupMenuButton<String>(
+                  enabled: !_pending,
+                  onSelected: (action) =>
+                      _commentAction(action, recordId(entry['id'])),
+                  itemBuilder: (_) => [
+                    if (entry['is_owner'] == true)
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete reply'),
+                      )
+                    else
+                      const PopupMenuItem(
+                        value: 'report',
+                        child: Text('Report reply'),
+                      ),
+                  ],
+                ),
+              ),
+          if (next != null)
+            BrandButton(
+              'Older replies',
+              secondary: true,
+              onPressed: _loadingOlder ? null : () => _more(next),
+            ),
+        ],
+      ),
+    );
+  }
+}

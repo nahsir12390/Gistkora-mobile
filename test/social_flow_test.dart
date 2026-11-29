@@ -1,0 +1,375 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gistkora/core/network.dart';
+import 'package:gistkora/features/auth/session.dart';
+import 'package:gistkora/features/social/gist_composer.dart';
+import 'package:gistkora/features/social/profiles.dart';
+import 'package:gistkora/features/social/social_api.dart';
+import 'package:gistkora/features/social/social_feed.dart';
+import 'package:image_picker/image_picker.dart';
+
+class _Repository extends AuthRepository {
+  _Repository(this.answer)
+    : super(ApiClient(Dio()), const FlutterSecureStorage());
+
+  final FutureOr<Json> Function(String, String, Object?, Map<String, dynamic>?)
+  answer;
+
+  @override
+  Future<Json> accountData(
+    String path, {
+    String method = 'GET',
+    Map<String, dynamic>? query,
+    Object? body,
+    CancelToken? cancel,
+    ProgressCallback? progress,
+    bool list = false,
+  }) async => answer(path, method, body, query);
+}
+
+class _MediaRepository extends _Repository {
+  _MediaRepository(this.owner) : super((_, _, _, _) => {});
+  final int owner;
+
+  @override
+  Future<Uint8List> accountImage(String path, CancelToken cancel) async =>
+      Uint8List.fromList([owner]);
+}
+
+Future<void> _launch(WidgetTester tester, _Repository repo, Widget page) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(repo),
+        sessionProvider.overrideWith((ref) async => null),
+      ],
+      child: MaterialApp(home: page),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('feed appends the cursor page and preserves earlier gists', (
+    tester,
+  ) async {
+    final repo = _Repository(
+      (path, method, body, query) => query == null
+          ? {
+              'items': [
+                {'id': 1, 'body': 'First gist'},
+              ],
+              'next_cursor': 'next',
+            }
+          : {
+              'items': [
+                {'id': 2, 'body': 'Second gist'},
+              ],
+            },
+    );
+    await _launch(tester, repo, const SocialFeed());
+    await tester.tap(find.text('Load more'));
+    await tester.pumpAndSettle();
+    expect(find.text('First gist'), findsOneWidget);
+    expect(find.text('Second gist'), findsOneWidget);
+  });
+
+  testWidgets('composer submits text with private visibility', (tester) async {
+    Object? written;
+    final repo = _Repository((path, method, body, _) {
+      expect(path, 'posts');
+      expect(method, 'POST');
+      written = body;
+      return {};
+    });
+    await _launch(
+      tester,
+      repo,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<bool>(
+              context: context,
+              builder: (_) => const GistComposer({'body': 30}),
+            ),
+            child: const Text('Open composer'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open composer'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Hello GistKora');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Post'));
+    await tester.pumpAndSettle();
+    expect(written, {'body': 'Hello GistKora', 'visibility': 'private'});
+  });
+
+  test('picked photo becomes a named multipart upload', () async {
+    final picked = XFile.fromData(
+      Uint8List.fromList([1, 2, 3]),
+      path: 'sample.jpg',
+    );
+    final file = await imagePart(picked);
+    expect(file.filename, 'sample.jpg');
+    expect(file.length, 3);
+  });
+
+  testWidgets('like is optimistic, and a failed request rolls back', (
+    tester,
+  ) async {
+    final result = Completer<Json>();
+    final repo = _Repository((path, method, _, _) {
+      expect(path, 'posts/1/like');
+      expect(method, 'POST');
+      return result.future;
+    });
+    await _launch(
+      tester,
+      repo,
+      Scaffold(
+        body: GistCard(
+          const {'id': 1, 'liked': false, 'like_count': 4},
+          limits: const {},
+          onChange: (_) => fail('Failed mutation must not commit.'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('4 likes'));
+    await tester.pump();
+    expect(find.text('5 likes'), findsOneWidget);
+    result.completeError(const ApiFailure('Retry later.'));
+    await tester.pumpAndSettle();
+    expect(find.text('4 likes'), findsOneWidget);
+  });
+
+  testWidgets(
+    'follow, unfollow and connection request reconcile with Laravel',
+    (tester) async {
+      var followed = false;
+      var state = 'none';
+      final calls = <String>[];
+      final repo = _Repository((path, method, _, _) {
+        calls.add('$method $path');
+        switch (path) {
+          case 'users/12/follow':
+            followed = method == 'PUT';
+          case 'users/12/connection':
+            state = 'outgoing_pending';
+        }
+        return {'following': followed, 'connection': state};
+      });
+      await _launch(
+        tester,
+        repo,
+        const Scaffold(body: RelationshipControls(12)),
+      );
+      await tester.tap(find.text('Follow'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unfollow'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send connection request'));
+      await tester.pumpAndSettle();
+      expect(find.text('Request sent'), findsOneWidget);
+      expect(
+        calls,
+        containsAllInOrder([
+          'PUT users/12/follow',
+          'DELETE users/12/follow',
+          'PUT users/12/connection',
+        ]),
+      );
+    },
+  );
+
+  testWidgets('reply submits and reconciles server reply count', (
+    tester,
+  ) async {
+    var posted = false;
+    Json? changed;
+    final repo = _Repository((path, method, body, _) {
+      if (path == 'posts/1/comments' && method == 'POST') {
+        expect(body, {'body': 'A reply'});
+        posted = true;
+        return {};
+      }
+      if (path == 'posts/1/comments') {
+        return {
+          'items': posted
+              ? [
+                  {'id': 13, 'body': 'A reply', 'is_owner': true},
+                ]
+              : [],
+        };
+      }
+      return {'id': 1, 'comment_count': 1};
+    });
+    await _launch(
+      tester,
+      repo,
+      GistDetails(const {'id': 1}, const {}, (post) => changed = post),
+    );
+    await tester.enterText(find.byType(TextField), 'A reply');
+    await tester.tap(find.text('Reply'));
+    await tester.pumpAndSettle();
+    expect(find.text('A reply'), findsOneWidget);
+    expect(changed?['comment_count'], 1);
+  });
+
+  testWidgets('incoming requests send explicit accept and decline actions', (
+    tester,
+  ) async {
+    final actions = <String>[];
+    final repo = _Repository((path, method, _, _) {
+      if (method == 'POST') actions.add(path);
+      return {
+        'items': [
+          if (!actions.contains('users/12/connection/accept'))
+            {'user_id': 12, 'direction': 'incoming'},
+          if (!actions.contains('users/13/connection/reject'))
+            {'user_id': 13, 'direction': 'incoming'},
+        ],
+      };
+    });
+    await _launch(tester, repo, const NetworkLists());
+    await tester.tap(find.text('Accept').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Decline'));
+    await tester.pumpAndSettle();
+    expect(actions, [
+      'users/12/connection/accept',
+      'users/13/connection/reject',
+    ]);
+  });
+
+  testWidgets(
+    'profile edits post fields without publishing private account data',
+    (tester) async {
+      Json? change;
+      final repo = _Repository((path, method, body, _) {
+        if (path == 'me/profile' && method == 'PATCH') change = body as Json;
+        if (path == 'me/profile') {
+          return {
+            'user_id': 1,
+            'display_name': 'Test Member',
+            'username': 'member_1',
+            'visibility': 'private',
+          };
+        }
+        return {'items': []};
+      });
+      await _launch(tester, repo, const SocialProfile());
+      await tester.tap(find.text('Edit profile'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Display name'),
+        'Updated Name',
+      );
+      final save = find.text('Save profile');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(change?['display_name'], 'Updated Name');
+      expect(change?['visibility'], 'private');
+      expect(change?.containsKey('email'), isFalse);
+    },
+  );
+
+  testWidgets('feed shows a recoverable error and retries', (tester) async {
+    var offline = true;
+    final repo = _Repository((path, method, body, query) {
+      if (offline) {
+        throw const ApiFailure('Temporary network fault.');
+      }
+      return {'items': []};
+    });
+    await _launch(tester, repo, const SocialFeed());
+    expect(find.text('Temporary network fault.'), findsOneWidget);
+    offline = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('No gists yet'), findsOneWidget);
+  });
+
+  testWidgets(
+    'report sends the selected reason and blocking requires confirmation',
+    (tester) async {
+      final calls = <String>[];
+      final repo = _Repository((path, method, body, query) {
+        if (method != 'GET') {
+          calls.add('$method $path');
+        }
+        if (path == 'me/reports') {
+          expect(body, {'target_user_id': 12, 'reason': 'spam'});
+        }
+        return {'following': false, 'connection': 'none'};
+      });
+      var blocked = false;
+      await _launch(
+        tester,
+        repo,
+        Scaffold(body: RelationshipControls(12, onBlock: () => blocked = true)),
+      );
+      await tester.tap(find.text('Report'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Spam'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Block'));
+      await tester.pumpAndSettle();
+      expect(blocked, isFalse);
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(blocked, isTrue);
+      expect(calls, ['POST me/reports', 'PUT users/12/block']);
+    },
+  );
+
+  test(
+    'protected image data does not survive disposal of the session scope',
+    () async {
+      const path = '/api/v1/me/profile/photo';
+      for (final owner in [1, 2]) {
+        final scope = ProviderContainer(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(_MediaRepository(owner)),
+            sessionProvider.overrideWith((ref) async => null),
+          ],
+        );
+        final subscription = scope.listen(protectedMedia(path), (_, _) {});
+        expect(await scope.read(protectedMedia(path).future), [owner]);
+        subscription.close();
+        scope.dispose();
+      }
+    },
+  );
+
+  testWidgets('unlike reconciles the server count', (tester) async {
+    Json? update;
+    final repo = _Repository((path, method, _, _) {
+      expect(path, 'posts/1/like');
+      expect(method, 'DELETE');
+      return {'liked': false, 'like_count': 3};
+    });
+    await _launch(
+      tester,
+      repo,
+      Scaffold(
+        body: GistCard(
+          const {'id': 1, 'liked': true, 'like_count': 5},
+          limits: const {},
+          onChange: (result) => update = result,
+        ),
+      ),
+    );
+    await tester.tap(find.text('5 likes'));
+    await tester.pumpAndSettle();
+    expect(update?['liked'], false);
+    expect(update?['like_count'], 3);
+  });
+}
