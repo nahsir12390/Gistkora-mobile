@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/network.dart';
 import '../../design/brand.dart';
 import '../auth/session.dart';
 import 'gist_composer.dart';
