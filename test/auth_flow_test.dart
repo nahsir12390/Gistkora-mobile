@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -207,4 +209,73 @@ void main() {
     );
     expect(verified.destination, '/home');
   });
+
+  for (final status in [200, 401]) {
+    test('old account response $status cannot affect new session', () async {
+      await storage.write(key: AuthRepository.key, value: 'old');
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      var unauthorized = 0;
+      dio.interceptors.clear();
+      dio.interceptors.add(InterceptorsWrapper(
+        onRequest: (request, handler) async {
+          entered.complete();
+          await release.future;
+          final response = Response(
+            requestOptions: request,
+            statusCode: status,
+            data: {'data': {'private': 'old account'}},
+          );
+          if (status == 401) {
+            handler.reject(DioException.badResponse(
+              statusCode: status, requestOptions: request, response: response,
+            ));
+          } else {
+            handler.resolve(response);
+          }
+        },
+      ));
+      final guarded = AuthRepository(ApiClient(dio), storage,
+        onUnauthorized: () => unauthorized++);
+      final pending = guarded.accountData('me/profile');
+      final checked = expectLater(pending, throwsA(isA<ApiFailure>()));
+      await entered.future;
+      await storage.write(key: AuthRepository.key, value: 'new');
+      release.complete();
+      await checked;
+      expect(unauthorized, 0);
+      expect(await storage.read(key: AuthRepository.key), 'new');
+    });
+  }
+
+  test('current session 401 triggers centralized refresh', () async {
+    await storage.write(key: AuthRepository.key, value: 'current');
+    failure = 401;
+    var unauthorized = 0;
+    final guarded = AuthRepository(ApiClient(dio), storage,
+      onUnauthorized: () => unauthorized++);
+    await expectLater(guarded.accountData('me/profile'), throwsA(isA<ApiFailure>()));
+    expect(unauthorized, 1);
+  });
+
+  test('late logout does not delete replacement session', () async {
+    await storage.write(key: AuthRepository.key, value: 'old');
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    dio.interceptors.clear();
+    dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (request, handler) async {
+        entered.complete();
+        await release.future;
+        handler.resolve(Response(requestOptions: request, statusCode: 204));
+      },
+    ));
+    final pending = repository.logout();
+    await entered.future;
+    await storage.write(key: AuthRepository.key, value: 'new');
+    release.complete();
+    await pending;
+    expect(await storage.read(key: AuthRepository.key), 'new');
+  });
+
 }
