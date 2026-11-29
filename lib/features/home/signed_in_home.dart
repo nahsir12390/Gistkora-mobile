@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/brand.dart';
+import '../auth/session.dart';
 import '../social/gist_composer.dart';
 import '../social/profiles.dart';
 import '../social/social_api.dart';
@@ -45,7 +46,7 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
     body: IndexedStack(
       index: _tab,
       children: [
-        const SocialFeed(),
+        SocialFeed(onCreate: _compose),
         if (_loaded.contains(1))
           PeoplePage(onCommunities: () => _select(3))
         else
@@ -56,6 +57,10 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
           const SizedBox.shrink(),
         if (_loaded.contains(3))
           _CommunityList(onBack: () => _select(1))
+        else
+          const SizedBox.shrink(),
+        if (_loaded.contains(4))
+          const _DatingLanding()
         else
           const SizedBox.shrink(),
       ],
@@ -83,14 +88,11 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
                 selected: _tab == 1 || _tab == 3,
                 onTap: () => _select(1),
               ),
-              Expanded(
-                child: Center(
-                  child: IconButton.filled(
-                    tooltip: 'Create a gist',
-                    icon: const Icon(Icons.add),
-                    onPressed: _compose,
-                  ),
-                ),
+              _NavItem(
+                'Dating',
+                Icons.favorite_border_rounded,
+                selected: _tab == 4,
+                onTap: () => _select(4),
               ),
               _NavItem(
                 'Chats',
@@ -217,6 +219,49 @@ class _CommunityListState extends ConsumerState<_CommunityList> {
               ],
             ),
           ),
+    );
+  }
+}
+
+class _DatingLanding extends ConsumerWidget {
+  const _DatingLanding();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    final allowed = !session.isLoading && !session.hasError &&
+        session.value?.capabilities['dating_participation'] == true;
+    final provider = socialData('me/dating/status');
+    return Scaffold(
+      appBar: AppBar(title: const Text('Dating')),
+      body: !allowed
+          ? const BrandState('Dating eligibility', 'Dating is available to eligible adults.')
+          : ref.watch(provider).when(
+              loading: () => const BrandSkeleton(),
+              error: (error, _) => BrandState(
+                'Dating unavailable', socialError(error),
+                action: BrandButton('Retry', onPressed: () => ref.invalidate(provider)),
+              ),
+              data: (data) => ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  BrandCard(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.favorite_border_rounded, size: 40, color: Brand.actionInk),
+                      Text('Gist first. Sparks follow.', style: Theme.of(context).textTheme.headlineSmall),
+                      const Text('Connect before you match. Dating participation is your choice.'),
+                      const SizedBox(height: 12),
+                      BrandChip(data['participation'] == 'opted_in' ? 'Opted in' : data['participation'] == 'paused' ? 'Paused' : 'Not opted in'),
+                      const SizedBox(height: 12),
+                      Text(data['discovery_available'] == true
+                          ? 'Your dating discovery is available on the server. The mobile browsing experience is not ready yet.'
+                          : 'Dating discovery is not available yet. Your dating profile remains separate from your social profile.'),
+                    ],
+                  )),
+                ],
+              ),
+            ),
     );
   }
 }
