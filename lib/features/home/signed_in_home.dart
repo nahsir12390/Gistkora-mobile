@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/brand.dart';
 import '../auth/session.dart';
-import '../social/gist_composer.dart';
 import '../social/profiles.dart';
 import '../social/social_api.dart';
 import '../social/social_feed.dart';
@@ -26,27 +25,12 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
     _loaded.add(tab);
   });
 
-  Future<void> _compose() async {
-    final provider = homeDataProvider(('feed', null));
-    final limits = ref.read(provider).value?['limits'] as Json? ?? const {};
-    final posted = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => GistComposer(limits),
-    );
-    if (posted == true && mounted) {
-      _select(0);
-      ref.invalidate(provider);
-      socialMessage(context, 'Gist published.');
-    }
-  }
-
   @override
   Widget build(BuildContext context) => Scaffold(
     body: IndexedStack(
       index: _tab,
       children: [
-        SocialFeed(onCreate: _compose),
+        const SocialFeed(),
         if (_loaded.contains(1))
           PeoplePage(onCommunities: () => _select(3))
         else
