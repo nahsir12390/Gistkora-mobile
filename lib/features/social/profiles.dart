@@ -346,6 +346,8 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
   Uint8List? _photoPreview;
   bool _removePhoto = false, _busy = false, _picking = false;
   String? _error;
+  Map<String, dynamic>? _savedDetails;
+  Set<int>? _savedInterests;
 
   @override
   void dispose() {
@@ -394,26 +396,24 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
     final saved = <String>[];
     try {
       final repo = ref.read(authRepositoryProvider);
-      await repo.accountData(
-        'me/profile',
-        method: 'PATCH',
-        body: {
+      final details = <String, dynamic>{
           'display_name': _name.text.trim(),
           'username': _username.text.trim(),
           'biography': _bio.text.trim(),
           'visibility': _public ? 'public' : 'private',
           'is_discoverable': _public && _discoverable,
           'show_interests': _showInterests,
-        },
-      );
+      };
+      if (_savedDetails == null || details.entries.any((entry) => _savedDetails![entry.key] != entry.value)) {
+        await repo.accountData('me/profile', method: 'PATCH', body: details);
+        _savedDetails = details;
+      }
       saved.add('profile details');
       stage = 'interests';
-      await repo.accountData(
-        'me/interests',
-        method: 'PUT',
-        list: true,
-        body: {'interest_ids': _interests.toList()},
-      );
+      if (_savedInterests == null || _savedInterests!.length != _interests.length || !_savedInterests!.containsAll(_interests)) {
+        await repo.accountData('me/interests', method: 'PUT', list: true, body: {'interest_ids': _interests.toList()});
+        _savedInterests = Set<int>.of(_interests);
+      }
       saved.add('interests');
       stage = 'profile photo';
       if (_photo case final XFile photo) {
