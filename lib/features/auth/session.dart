@@ -265,27 +265,24 @@ class AuthRepository {
   }
 
   Future<void> declareAge(bool adult, String policyVersion) async {
-    await api.data(
+    await accountData(
       'me/eligibility/declaration',
       method: 'PUT',
-      token: await _requireToken(),
       body: {'is_at_least_18': adult, 'policy_version': policyVersion},
     );
   }
 
   Future<void> saveProfile(String name, String username) async {
-    await api.data(
+    await accountData(
       'me/profile',
       method: 'PATCH',
-      token: await _requireToken(),
       body: {'display_name': name, 'username': username},
     );
   }
 
   Future<List<String>> safetyNotices() async {
-    final page = await api.data(
+    final page = await accountData(
       'me/safety/notices',
-      token: await _requireToken(),
       query: {'per_page': 10},
     );
     return (page['items'] as List? ?? [])
@@ -309,7 +306,9 @@ class AuthRepository {
     } on ApiFailure catch (error) {
       if (error.status != 401) rethrow;
     } finally {
-      await storage.delete(key: key);
+      if (await storage.read(key: key) == token) {
+        await storage.delete(key: key);
+      }
     }
   }
 }
