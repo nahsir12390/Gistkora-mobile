@@ -777,8 +777,8 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
           for (final row in items(data['items'])) ...[
             BrandCard(child: ListTile(
               leading: const Icon(Icons.favorite_border, color: Brand.actionInk),
-              title: Text(widget.matches ? 'Dating match' : 'Sent like'),
-              subtitle: Text('Dating profile #${row['candidate_id']}'),
+              title: Text("${row['display_name'] ?? 'Dating profile'}, ${row['age'] ?? '—'}"),
+              subtitle: Text(row['state']?.toString() ?? 'Nigeria'),
               trailing: TextButton(onPressed: _busy ? null : () => _remove(row),
                 child: Text(widget.matches ? 'Unmatch' : 'Withdraw')),
             )),
