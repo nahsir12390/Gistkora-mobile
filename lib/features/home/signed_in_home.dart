@@ -290,11 +290,15 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                         BrandChip(participation == 'active' ? 'Dating active' : participation == 'paused' ? 'Paused' : 'Not dating yet'),
                         const SizedBox(height: 12),
                         Text(data['discovery_available'] == true
-                            ? 'Dating discovery is being prepared. You can update your profile in the meantime.'
+                            ? 'Discover compatible people and find your spark.'
                             : 'Discovery is coming soon. Get your dating profile ready.'),
                       ],
                     )),
                     const SizedBox(height: 12),
+                    if (participation == 'active' && data['profile_complete'] == true && data['discovery_available'] == true && data['eligible_for_future_discovery'] == true) ...[
+                      BrandButton('Discover people', onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const _DatingDiscoveryPage()))),
+                      const SizedBox(height: 12),
+                    ],
                     if (!optedIn)
                       BrandButton('Start Dating', onPressed: _busy ? null : () => _change('participation', {'opted_in': true}))
                     else ...[
@@ -606,5 +610,91 @@ class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEdit
         BrandButton(_busy ? 'Saving…' : 'Save preferences', onPressed: _busy ? null : _save),
       ],
     ));
+  }
+}
+
+
+class _DatingDiscoveryPage extends ConsumerStatefulWidget {
+  const _DatingDiscoveryPage();
+
+  @override
+  ConsumerState<_DatingDiscoveryPage> createState() => _DatingDiscoveryPageState();
+}
+
+class _DatingDiscoveryPageState extends ConsumerState<_DatingDiscoveryPage> {
+  String? _cursor;
+  bool _busy = false;
+
+  Future<void> _interact(Json candidate, String action) async {
+    final id = recordId(candidate['id']);
+    if (_busy || id == null) return;
+    setState(() => _busy = true);
+    try {
+      final result = await ref.read(authRepositoryProvider).accountData(
+        'dating/interactions/$action', method: 'POST', body: {'candidate_id': id},
+      );
+      if (!mounted) return;
+      setState(() => _cursor = null);
+      ref.invalidate(homeDataProvider(('dating/discover', null)));
+      if (result['status'] == 'matched') {
+        await showDialog<void>(context: context, builder: (context) => AlertDialog(
+          icon: const Icon(Icons.favorite_rounded, color: Brand.actionInk, size: 48),
+          title: const Text("It's a match!"),
+          content: const Text('You both liked each other. A mutual social connection is still required before private chatting.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Continue'))],
+        ));
+      } else if (action == 'like') {
+        socialMessage(context, 'Like sent.');
+      }
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = homeDataProvider(('dating/discover', _cursor));
+    return Scaffold(
+      appBar: AppBar(title: const Text('Find your spark')),
+      body: ref.watch(provider).when(
+        skipLoadingOnRefresh: false,
+        skipLoadingOnReload: false,
+        loading: () => const BrandSkeleton(),
+        error: (error, _) => BrandState('Discovery unavailable', socialError(error),
+          action: BrandButton('Retry', onPressed: () => ref.invalidate(provider))),
+        data: (data) {
+          final candidates = items(data['items']);
+          if (candidates.isEmpty) {
+            return BrandState('No new sparks yet', 'Try adjusting your dating preferences or check again later.',
+              action: BrandButton('Refresh', onPressed: () { setState(() => _cursor = null); ref.invalidate(homeDataProvider(('dating/discover', null))); }));
+          }
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            for (final candidate in candidates) ...[
+              BrandCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(width: double.infinity, height: 150, decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Brand.blush, Brand.lavender]),
+                  borderRadius: BorderRadius.circular(18)),
+                  child: const Icon(Icons.favorite_border_rounded, size: 56, color: Brand.actionInk)),
+                const SizedBox(height: 14),
+                Text('Age ${candidate['age'] ?? '—'}', style: Theme.of(context).textTheme.headlineSmall),
+                Text(candidate['state']?.toString() ?? 'Nigeria'),
+                if (candidate['intention'] case final Map intention) BrandChip(intention['name']?.toString() ?? 'Dating'),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Expanded(child: BrandButton('Pass', secondary: true, onPressed: _busy ? null : () => _interact(candidate, 'pass'))),
+                  const SizedBox(width: 12),
+                  Expanded(child: BrandButton('Like', onPressed: _busy ? null : () => _interact(candidate, 'like'))),
+                ]),
+              ])),
+              const SizedBox(height: 12),
+            ],
+            if (data['next_cursor'] case final String next)
+              BrandButton('More people', secondary: true, onPressed: _busy ? null : () => setState(() => _cursor = next)),
+          ]);
+        },
+      ),
+    );
   }
 }
