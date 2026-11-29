@@ -57,7 +57,7 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 62,
+          height: 70,
           child: Row(
             children: [
               _NavItem(
@@ -124,11 +124,21 @@ class _NavItem extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: color, size: 22),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                decoration: BoxDecoration(
+                  color: selected ? Brand.blush : Colors.transparent,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Icon(selected && label == 'Dating' ? Icons.favorite_rounded : icon, color: color, size: 22),
+              ),
               const SizedBox(height: 4),
               Text(
                 label,
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: color,
                   fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
@@ -258,15 +268,30 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                     BrandCard(child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.favorite_border_rounded, size: 40, color: Brand.actionInk),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(colors: [Brand.blush, Brand.lavender]),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Icon(Icons.favorite_rounded, size: 38, color: Brand.actionInk),
+                            SizedBox(height: 12),
+                            Text('Gist first. Sparks follow.', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Brand.plum)),
+                            SizedBox(height: 4),
+                            Text('Connect before you match.'),
+                          ]),
+                        ),
+                        const SizedBox(height: 16),
                         Text('Ready to find your spark?', style: Theme.of(context).textTheme.headlineSmall),
                         const Text('Meet new people, build meaningful connections and discover something more. You choose when to start dating.'),
                         const SizedBox(height: 12),
                         BrandChip(participation == 'active' ? 'Dating active' : participation == 'paused' ? 'Paused' : 'Not dating yet'),
                         const SizedBox(height: 12),
                         Text(data['discovery_available'] == true
-                            ? 'Dating discovery is available on the server. Mobile browsing is not ready yet.'
-                            : 'Dating discovery is not available yet.'),
+                            ? 'Dating discovery is being prepared. You can update your profile in the meantime.'
+                            : 'Discovery is coming soon. Get your dating profile ready.'),
                       ],
                     )),
                     const SizedBox(height: 12),
@@ -278,11 +303,14 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                           await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const _DatingProfileEditor()));
                           if (mounted) ref.invalidate(provider);
                         }),
+                      const SizedBox(height: 10),
                       BrandButton('Dating preferences', secondary: true,
                         onPressed: _busy ? null : () => Navigator.push(context,
                           MaterialPageRoute<void>(builder: (_) => const _DatingPreferencesEditor()))),
+                      const SizedBox(height: 10),
                       BrandButton(participation == 'paused' ? 'Resume Dating' : 'Take a Break',
                         secondary: true, onPressed: _busy ? null : () => _change('pause', {'paused': participation != 'paused'})),
+                      const SizedBox(height: 10),
                       BrandButton('Leave Dating', secondary: true,
                         onPressed: _busy ? null : () async {
                           final confirmed = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
