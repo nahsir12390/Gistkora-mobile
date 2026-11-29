@@ -93,13 +93,16 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   int get _bodyLimit => recordId(widget.limits['body']) ?? 2000;
   int get _imageLimit => recordId(widget.limits['image_count']) ?? 4;
   int get _maxBytes => (recordId(widget.limits['image_kib']) ?? 2048) * 1024;
-  bool get _hasImages => items(widget.post?['images']).isNotEmpty;
+  final _removed = <int>{};
+  List<Json> get _retained => items(widget.post?['images']).where((image) => !_removed.contains(recordId(image['id']))).toList();
+  bool get _hasImages => _retained.isNotEmpty;
+  int get _totalImages => _retained.length + _images.length;
   bool get _valid =>
       _text.trim().runes.length <= _bodyLimit &&
       (_text.trim().isNotEmpty || _images.isNotEmpty || _hasImages);
 
   Future<void> _pick(ImageSource source) async {
-    if (_picking || _busy || _images.length >= _imageLimit) return;
+    if (_picking || _busy || _totalImages >= _imageLimit) return;
     setState(() {
       _picking = true;
       _error = null;
@@ -147,6 +150,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
         'body': _text.trim().isEmpty ? null : _text.trim(),
         'visibility': _visibility,
         if (id == null) 'submission_id': _submissionId,
+        if (id != null && _removed.isNotEmpty) 'remove_image_ids': _removed.toList(),
       };
       if (_images.isEmpty) {
         await repo.accountData(
@@ -157,10 +161,13 @@ class _GistComposerState extends ConsumerState<GistComposer> {
         );
       } else {
         final form = FormData.fromMap({
-          ...data,
+          ...(Map.of(data)..remove('remove_image_ids')),
           if (id != null) '_method': 'PATCH',
-          if (id != null) 'replace_images': '1',
+          if (id != null) 'edit_images': '1',
         });
+        for (final (index, removed) in _removed.indexed) {
+          form.fields.add(MapEntry('remove_image_ids[$index]', removed.toString()));
+        }
         for (final (index, image) in _images.indexed) {
           form.files.add(MapEntry('images[$index]', await imagePart(image)));
         }
@@ -234,8 +241,24 @@ class _GistComposerState extends ConsumerState<GistComposer> {
                         if (value != null) setState(() => _visibility = value);
                       },
               ),
-              if (_hasImages)
-                const Text('Adding photos replaces the published photos.'),
+              for (final image in items(widget.post?['images']))
+                if (recordId(image['id']) case final int id)
+                  ListTile(
+                    leading: SizedBox(width: 54, child: SocialImage(image['path'] as String?)),
+                    title: Text(_removed.contains(id) ? 'Marked for removal' : 'Published photo'),
+                    trailing: IconButton(
+                      tooltip: _removed.contains(id) ? 'Keep photo' : 'Remove published photo',
+                      onPressed: _busy ? null : () => setState(() {
+                        if (!_removed.remove(id)) {
+                          _removed.add(id);
+                        } else if (_totalImages > _imageLimit) {
+                          _removed.add(id);
+                          _error = 'Remove a new photo before restoring this one.';
+                        }
+                      }),
+                      icon: Icon(_removed.contains(id) ? Icons.undo : Icons.close),
+                    ),
+                  ),
               for (final image in _images)
                 ListTile(
                   leading: FutureBuilder(
@@ -267,7 +290,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
                 children: [
                   TextButton.icon(
                     onPressed:
-                        _picking || _busy || _images.length >= _imageLimit
+                        _picking || _busy || _totalImages >= _imageLimit
                         ? null
                         : () => _pick(ImageSource.gallery),
                     icon: const Icon(Icons.photo_library_outlined),
@@ -275,7 +298,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
                   ),
                   TextButton.icon(
                     onPressed:
-                        _picking || _busy || _images.length >= _imageLimit
+                        _picking || _busy || _totalImages >= _imageLimit
                         ? null
                         : () => _pick(ImageSource.camera),
                     icon: const Icon(Icons.photo_camera_outlined),
