@@ -39,7 +39,7 @@ class SocialProfile extends ConsumerWidget {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute<void>(
-                  builder: (_) => const AccountStage('/home'),
+                  builder: (_) => const AccountStage('/settings'),
                 ),
               ),
             ),
