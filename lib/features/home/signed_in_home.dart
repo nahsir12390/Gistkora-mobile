@@ -732,6 +732,40 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
   bool _busy = false;
   String get _path => widget.matches ? 'me/dating/matches' : 'me/dating/likes';
 
+  Future<void> _connect(Json row, String action) async {
+    final peer = recordId(row['peer_user_id']);
+    if (_busy || peer == null) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(authRepositoryProvider).accountData(
+        action == 'accept' ? 'users/$peer/connection/accept' : 'users/$peer/connection',
+        method: action == 'accept' ? 'POST' : 'PUT',
+      );
+      if (!mounted) return;
+      ref.invalidate(homeDataProvider((_path, _cursor)));
+      socialMessage(context, action == 'accept' ? 'Connection accepted.' : 'Connection request sent.');
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _connectionAction(Json row) {
+    final relationship = row['relationship'];
+    if (relationship is! Map) return const SizedBox.shrink();
+    switch (relationship['connection']) {
+      case 'connected':
+        return const ListTile(leading: Icon(Icons.check_circle_outline), title: Text('Connected'), subtitle: Text('Private chat is not enabled yet.'));
+      case 'outgoing_pending':
+        return const ListTile(title: Text('Connection request sent'));
+      case 'incoming_pending':
+        return BrandButton('Accept request', onPressed: _busy ? null : () => _connect(row, 'accept'));
+      default:
+        return BrandButton('Send connection request', onPressed: _busy || relationship['can_request_connection'] != true ? null : () => _connect(row, 'request'));
+    }
+  }
+
   Future<void> _remove(Json row) async {
     final id = recordId(row[widget.matches ? 'id' : 'candidate_id']);
     if (_busy || id == null) return;
@@ -775,13 +809,13 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
           if (items(data['items']).isEmpty)
             BrandState(widget.matches ? 'No matches yet' : 'No active likes', 'Discover new people to find your spark.'),
           for (final row in items(data['items'])) ...[
-            BrandCard(child: ListTile(
+            BrandCard(child: Column(children: [ListTile(
               leading: const Icon(Icons.favorite_border, color: Brand.actionInk),
               title: Text("${row['display_name'] ?? 'Dating profile'}, ${row['age'] ?? '—'}"),
               subtitle: Text(row['state']?.toString() ?? 'Nigeria'),
               trailing: TextButton(onPressed: _busy ? null : () => _remove(row),
                 child: Text(widget.matches ? 'Unmatch' : 'Withdraw')),
-            )),
+            ), if (widget.matches) _connectionAction(row)])),
             const SizedBox(height: 10),
           ],
           if (data['next_cursor'] case final String next)
