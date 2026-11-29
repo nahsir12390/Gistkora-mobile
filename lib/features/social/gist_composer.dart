@@ -53,13 +53,13 @@ class _GistComposerState extends ConsumerState<GistComposer> {
     try {
       if (!mounted) return;
       final repo = ref.read(authRepositoryProvider);
-      final profile = await repo.accountData('me/profile');
+      final profile = await ref.read(socialData('me/profile').future);
       final id = recordId(profile['user_id']);
       if (id == null || !mounted) return;
       final key = 'gist_draft_v1_$id';
       final raw = await repo.storage.read(key: key);
       if (!mounted) return;
-      final current = await repo.accountData('me/profile');
+      final current = await ref.read(socialData('me/profile').future);
       if (!mounted || recordId(current['user_id']) != id) return;
       _draftKey = key;
       if (raw != null) {
