@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +27,17 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   String? _error;
   double? _progress;
   String? _draftKey;
+  String? _submissionId;
+  String? _submissionContent;
+
+  String _newSubmissionId() {
+    final random = Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0,8)}-${hex.substring(8,12)}-${hex.substring(12,16)}-${hex.substring(16,20)}-${hex.substring(20)}';
+  }
   bool _restoring = false;
 
   @override
@@ -125,11 +137,17 @@ class _GistComposerState extends ConsumerState<GistComposer> {
     });
     try {
       final repo = ref.read(authRepositoryProvider);
+      final id = recordId(widget.post?['id']);
+      final content = jsonEncode([_text.trim(), _visibility, _images.map((image) => image.path).toList()]);
+      if (id == null && (_submissionId == null || _submissionContent != content)) {
+        _submissionId = _newSubmissionId();
+        _submissionContent = content;
+      }
       final data = {
         'body': _text.trim().isEmpty ? null : _text.trim(),
         'visibility': _visibility,
+        if (id == null) 'submission_id': _submissionId,
       };
-      final id = recordId(widget.post?['id']);
       if (_images.isEmpty) {
         await repo.accountData(
           id == null ? 'posts' : 'posts/$id',
