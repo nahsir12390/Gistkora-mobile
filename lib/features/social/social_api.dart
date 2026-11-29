@@ -9,6 +9,14 @@ import '../../core/network.dart';
 import '../../design/brand.dart';
 import '../auth/session.dart';
 
+final relationshipRevision = NotifierProvider<RelationshipRevision, int>(RelationshipRevision.new);
+
+class RelationshipRevision extends Notifier<int> {
+  @override
+  int build() => 0;
+  void changed() => state++;
+}
+
 typedef Json = Map<String, dynamic>;
 List<Json> items(Object? value) =>
     (value as List? ?? []).whereType<Json>().toList();
@@ -16,6 +24,7 @@ int? recordId(Object? value) => int.tryParse(value.toString());
 
 final socialData = FutureProvider.autoDispose.family<Json, String>((ref, path) {
   ref.watch(sessionProvider);
+  ref.watch(relationshipRevision);
   final token = CancelToken();
   ref.onDispose(token.cancel);
   return ref
@@ -28,6 +37,7 @@ final protectedMedia = FutureProvider.autoDispose.family<Uint8List, String>((
   path,
 ) {
   ref.watch(sessionProvider);
+  ref.watch(relationshipRevision);
   final cancel = CancelToken();
   ref.onDispose(cancel.cancel);
   return ref.watch(authRepositoryProvider).accountImage(path, cancel);
