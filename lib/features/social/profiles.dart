@@ -196,6 +196,9 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
 
   Future<void> _mutate(String suffix, String method) async {
     if (_busy) return;
+    if (suffix == 'connection' && method == 'DELETE') {
+      if (!await confirmAction(context, 'Remove this connection? Private chat access will end.') || !mounted || _busy) return;
+    }
     setState(() => _busy = true);
     try {
       await ref
@@ -387,6 +390,8 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
       _busy = true;
       _error = null;
     });
+    var stage = 'profile details';
+    final saved = <String>[];
     try {
       final repo = ref.read(authRepositoryProvider);
       await repo.accountData(
@@ -401,12 +406,16 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
           'show_interests': _showInterests,
         },
       );
+      saved.add('profile details');
+      stage = 'interests';
       await repo.accountData(
         'me/interests',
         method: 'PUT',
         list: true,
         body: {'interest_ids': _interests.toList()},
       );
+      saved.add('interests');
+      stage = 'profile photo';
       if (_photo case final XFile photo) {
         await repo.accountData(
           'me/profile/photo',
@@ -418,7 +427,7 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
       }
       if (mounted) Navigator.pop(context);
     } catch (error) {
-      if (mounted) setState(() => _error = socialError(error));
+      if (mounted) setState(() => _error = saved.isEmpty ? socialError(error) : 'Saved ${saved.join(' and ')}. Could not confirm saving $stage. ${socialError(error)}');
     } finally {
       if (mounted) {
         ref.invalidate(socialData('me/profile'));
@@ -964,6 +973,9 @@ class _NetworkListState extends ConsumerState<_NetworkList> {
 
   Future<void> _change(String path, String method) async {
     if (_busy) return;
+    if (path.endsWith('/connection') && method == 'DELETE') {
+      if (!await confirmAction(context, 'Remove this connection? Private chat access will end.') || !mounted || _busy) return;
+    }
     setState(() => _busy = true);
     try {
       await ref.read(authRepositoryProvider).accountData(path, method: method);
