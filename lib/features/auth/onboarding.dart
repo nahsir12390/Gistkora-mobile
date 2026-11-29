@@ -150,9 +150,76 @@ class _AccountStageState extends ConsumerState<AccountStage> {
     }
   }
 
+  Widget _settings() {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text('Account', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            BrandCard(
+              padding: EdgeInsets.zero,
+              child: Column(children: [
+                ListTile(
+                  leading: const Icon(Icons.shield_outlined),
+                  title: const Text('Account status'),
+                  subtitle: const Text('Review your eligibility and account access'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _busy ? null : () => Navigator.push(context,
+                    MaterialPageRoute<void>(builder: (_) => const AccountStage('/home'))),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.notifications_none),
+                  title: const Text('Account notices'),
+                  subtitle: const Text('Safety and account updates'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _busy ? null : _showNotices,
+                ),
+              ]),
+            ),
+            const SizedBox(height: 24),
+            Text('Session', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            BrandCard(
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                leading: const Icon(Icons.logout, color: Brand.actionInk),
+                title: const Text('Sign out', style: TextStyle(color: Brand.actionInk)),
+                subtitle: const Text('Sign out of this device'),
+                onTap: _busy ? null : () async {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: const Text('Sign out?'),
+                      content: const Text('You can sign in again with your Google account.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
+                      ],
+                    ),
+                  );
+                  if (confirmed == true && mounted) await _logout();
+                },
+              ),
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            if (_error != null) Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(_error!, style: const TextStyle(color: Brand.actionInk)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = ref.watch(sessionProvider).value;
+    if (widget.path == '/settings') return _settings();
     if (!_initialized && widget.path == '/setup' && account != null) {
       _initialized = true;
       _name.text = account.displayName;
