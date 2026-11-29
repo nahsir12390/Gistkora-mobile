@@ -28,6 +28,11 @@ class SocialProfile extends ConsumerWidget {
     final own = username == null;
     final path = own ? 'me/profile' : 'profiles/$username';
     final provider = socialData(path);
+    final summary = own ? ref.watch(socialData('me/network-summary')) : null;
+    Future<void> openNetwork(int tab) async {
+      await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => NetworkLists(initialTab: tab)));
+      if (context.mounted) ref.invalidate(socialData('me/network-summary'));
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(own ? 'My profile' : 'Profile'),
@@ -67,6 +72,7 @@ class SocialProfile extends ConsumerWidget {
               return RefreshIndicator(
                 onRefresh: () async {
                   ref.invalidate(provider);
+                  if (own) ref.invalidate(socialData('me/network-summary'));
                   try {
                     await ref.read(provider.future);
                   } catch (_) {}
@@ -117,6 +123,30 @@ class SocialProfile extends ConsumerWidget {
                               padding: const EdgeInsets.symmetric(vertical: 10),
                               child: Text(data['biography'] as String, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400)),
                             ),
+                          if (own) ...[
+                            const Divider(color: Brand.border),
+                            Row(children: [
+                              for (final (label, key, tab) in [
+                                ('Followers', 'followers', 2),
+                                ('Following', 'following', 3),
+                                ('Connections', 'connections', 1),
+                              ])
+                                Expanded(child: InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () => openNetwork(tab),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+                                    child: Column(children: [
+                                      Text(summary?.hasError == true ? '—' : (summary?.value?[key]?.toString() ?? '—'),
+                                        style: Theme.of(context).textTheme.titleLarge),
+                                      Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Brand.muted)),
+                                    ]),
+                                  ),
+                                )),
+                            ]),
+                            if (summary?.hasError == true)
+                              TextButton(onPressed: () => ref.invalidate(socialData('me/network-summary')), child: const Text('Retry counts')),
+                          ],
                           if (items(data['interests']).isNotEmpty) ...[
                             const Divider(color: Brand.border),
                             const SizedBox(height: 6),
@@ -150,12 +180,24 @@ class SocialProfile extends ConsumerWidget {
                         },
                       ),
                       const SizedBox(height: 16),
+                      BrandCard(padding: EdgeInsets.zero, child: ListTile(
+                        leading: const Icon(Icons.person_add_alt_1_outlined, color: Brand.actionInk),
+                        title: const Text('Connection requests', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                        subtitle: const Text('Manage incoming and sent requests', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: Brand.muted)),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (summary?.hasError != true && (summary?.value?['incoming_requests'] as num? ?? 0) > 0)
+                            Badge(label: Text(summary!.value!['incoming_requests'].toString())),
+                          const Icon(Icons.chevron_right),
+                        ]),
+                        onTap: () => openNetwork(0),
+                      )),
+                      const SizedBox(height: 16),
                       Text('Your account', style: Theme.of(context).textTheme.titleMedium),
                       const SizedBox(height: 8),
                       BrandCard(padding: EdgeInsets.zero, child: ListTile(
                         leading: const Icon(Icons.people_outline, color: Brand.actionInk),
                         title: const Text('Network and safety'),
-                        subtitle: const Text('Connections, requests and blocked accounts'),
+                        subtitle: const Text('Manage your network and blocked accounts', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: Brand.muted)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.push(
                           context,
@@ -804,13 +846,14 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
 }
 
 class NetworkLists extends StatefulWidget {
-  const NetworkLists({super.key});
+  const NetworkLists({super.key, this.initialTab = 0});
+  final int initialTab;
   @override
   State<NetworkLists> createState() => _NetworkListsState();
 }
 
 class _NetworkListsState extends State<NetworkLists> {
-  int _selected = 0;
+  late int _selected = widget.initialTab;
 
   @override
   Widget build(BuildContext context) {
