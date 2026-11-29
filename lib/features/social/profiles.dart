@@ -265,7 +265,7 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
                 ('Decline request', 'connection/reject', 'POST'),
               ],
               'connected' => [('Remove connection', 'connection', 'DELETE')],
-              _ => [('Send connection request', 'connection', 'PUT')],
+              _ => [if (data['can_request_connection'] != false) ('Send connection request', 'connection', 'PUT')],
             };
             return Column(
               children: [
@@ -273,13 +273,13 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
                   'outgoing_pending' => 'Request sent',
                   'incoming_pending' => 'Incoming request',
                   'connected' => 'Connected',
-                  _ => 'Connect through a gist or send a request.',
+                  _ => data['can_request_connection'] == false ? 'This member is not accepting connection requests.' : 'Connect through a gist or send a request.',
                 }),
                 Wrap(
                   spacing: 6,
                   children: [
                     OutlinedButton(
-                      onPressed: _busy
+                      onPressed: _busy || (!following && data['can_follow'] == false)
                           ? null
                           : () =>
                                 _mutate('follow', following ? 'DELETE' : 'PUT'),
