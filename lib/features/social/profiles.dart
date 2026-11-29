@@ -78,49 +78,59 @@ class SocialProfile extends ConsumerWidget {
                     BrandCard(
                       child: Column(
                         children: [
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(vertical: 22),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Brand.plum, Brand.purple],
+                          Stack(
+                            alignment: Alignment.topCenter,
+                            children: [
+                              Container(
+                                height: 88,
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(colors: [Brand.plum, Brand.purple, Brand.coral]),
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
                               ),
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: Center(
-                              child: SocialImage(
-                                photo?['path'] as String?,
-                                avatar: true,
-                                avatarSize: 96,
+                              Padding(
+                                padding: const EdgeInsets.only(top: 30),
+                                child: Container(
+                                  padding: const EdgeInsets.all(4),
+                                  decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                                  child: SocialImage(photo?['path'] as String?, avatar: true, avatarSize: 108),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Text(
-                            data['display_name'] as String? ??
-                                'GistKora member',
+                            data['display_name'] as String? ?? 'GistKora member',
+                            textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.headlineSmall,
                           ),
-                          if (handle != null) Text('@$handle'),
-                          if (own)
-                            BrandChip(
-                              data['visibility'] == 'public'
-                                  ? 'Public profile'
-                                  : 'Private profile',
-                            ),
+                          if (handle != null)
+                            Text('@$handle', style: const TextStyle(color: Brand.muted)),
+                          if (own) ...[
+                            const SizedBox(height: 8),
+                            BrandChip(data['visibility'] == 'public' ? 'Public profile' : 'Private profile',
+                              icon: data['visibility'] == 'public' ? Icons.public : Icons.lock_outline,
+                              color: Brand.cream),
+                          ],
                           if ((data['biography'] as String? ?? '').isNotEmpty)
                             Padding(
-                              padding: const EdgeInsets.all(8),
-                              child: Text(data['biography'] as String),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              child: Text(data['biography'] as String, textAlign: TextAlign.center),
                             ),
-                          Wrap(
+                          if (items(data['interests']).isNotEmpty) ...[
+                            const Divider(color: Brand.border),
+                            const SizedBox(height: 6),
+                            Align(alignment: Alignment.centerLeft, child: Text('Interests', style: Theme.of(context).textTheme.titleMedium)),
+                            const SizedBox(height: 10),
+                          ],
+                          Align(alignment: Alignment.centerLeft, child: Wrap(
                             spacing: 6,
                             runSpacing: 6,
                             children: [
                               for (final interest in items(data['interests']))
                                 BrandChip(interest['name'] as String? ?? ''),
                             ],
-                          ),
+                          )),
                         ],
                       ),
                     ),
@@ -128,6 +138,7 @@ class SocialProfile extends ConsumerWidget {
                     if (own) ...[
                       BrandButton(
                         'Edit profile',
+                        icon: Icons.edit_outlined,
                         onPressed: () async {
                           await Navigator.push(
                             context,
@@ -138,16 +149,21 @@ class SocialProfile extends ConsumerWidget {
                           ref.invalidate(provider);
                         },
                       ),
-                      BrandButton(
-                        'Network and safety',
-                        secondary: true,
-                        onPressed: () => Navigator.push(
+                      const SizedBox(height: 16),
+                      Text('Your account', style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 8),
+                      BrandCard(padding: EdgeInsets.zero, child: ListTile(
+                        leading: const Icon(Icons.people_outline, color: Brand.actionInk),
+                        title: const Text('Network and safety'),
+                        subtitle: const Text('Connections, requests and blocked accounts'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute<void>(
                             builder: (_) => const NetworkLists(),
                           ),
                         ),
-                      ),
+                      )),
                     ] else if (peer != null && recordId(actor) != peer)
                       RelationshipControls(
                         peer,
@@ -157,11 +173,14 @@ class SocialProfile extends ConsumerWidget {
                           Navigator.pop(context);
                         },
                       ),
-                    if (own || handle != null)
-                      BrandButton(
-                        own ? 'My gists' : 'View gists',
-                        secondary: true,
-                        onPressed: () => Navigator.push(
+                    if (own || handle != null) ...[
+                      const SizedBox(height: 12),
+                      BrandCard(padding: EdgeInsets.zero, child: ListTile(
+                        leading: const Icon(Icons.grid_view_rounded, color: Brand.actionInk),
+                        title: Text(own ? 'My gists' : 'View gists'),
+                        subtitle: const Text('Explore posts and conversations'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute<void>(
                             builder: (_) => SocialFeed(
@@ -170,7 +189,8 @@ class SocialProfile extends ConsumerWidget {
                             ),
                           ),
                         ),
-                      ),
+                      )),
+                    ],
                   ],
                 ),
               );
