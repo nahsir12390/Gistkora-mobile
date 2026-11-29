@@ -81,8 +81,10 @@ void main() {
   });
 
   testWidgets('composer submits text with private visibility', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({AuthRepository.key: 'test-token'});
     Object? written;
     final repo = _Repository((path, method, body, _) {
+      if (path == 'me/profile') return {'user_id': 1};
       expect(path, 'posts');
       expect(method, 'POST');
       written = body;
