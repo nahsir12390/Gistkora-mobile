@@ -306,6 +306,16 @@ final _datingIntentions = FutureProvider.autoDispose<Json>((ref) {
   return ref.watch(authRepositoryProvider).accountData('me/dating/intentions', list: true);
 }, retry: (_, _) => null);
 
+const _datingStates = <String>['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'];
+
+String? _datingStateOf(String value) {
+  final state = value.split(',').last.trim();
+  for (final item in _datingStates) {
+    if (item.toLowerCase() == state.toLowerCase()) return item;
+  }
+  return null;
+}
+
 class _DatingProfileEditor extends ConsumerStatefulWidget {
   const _DatingProfileEditor();
 
@@ -316,6 +326,7 @@ class _DatingProfileEditor extends ConsumerStatefulWidget {
 class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
   final _bio = TextEditingController();
   final _location = TextEditingController();
+  String? _state;
   DateTime? _birth;
   bool _birthLocked = false;
 
@@ -347,7 +358,7 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
         method: 'PATCH', body: {
           'biography': _bio.text.trim(),
           if (!_birthLocked) 'birth_date': _date(_birth!),
-          'location': _location.text.trim(),
+          'location': '${_location.text.trim()}, $_state',
           'dating_intention_id': _intention,
           'visibility': _visible ? 'discoverable' : 'hidden',
         });
@@ -378,7 +389,9 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
             _bio.text = data['biography'] as String? ?? '';
             _birth = DateTime.tryParse(data['birth_date']?.toString() ?? '');
             _birthLocked = _birth != null;
-            _location.text = data['location'] as String? ?? '';
+            final savedLocation = data['location'] as String? ?? '';
+            _state = _datingStateOf(savedLocation);
+            _location.text = savedLocation.contains(',') ? savedLocation.split(',').first.trim() : '';
             _intention = recordId(data['dating_intention_id']);
             _visible = data['visibility'] == 'discoverable';
           }
@@ -395,7 +408,9 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                   const SizedBox(height: 16),
                   ListTile(contentPadding: EdgeInsets.zero, title: Text(_birth == null ? 'Select date of birth' : _date(_birth!)), subtitle: Text(_birthLocked ? 'Contact support to correct your birth date.' : '18+ only. Your full birth date stays private and cannot be changed after saving.'), trailing: Icon(_birthLocked ? Icons.lock_outline : Icons.calendar_today), onTap: _busy || _birthLocked ? null : _pickBirth),
                   const SizedBox(height: 12),
-                  TextFormField(controller: _location, enabled: !_busy, maxLength: 80, decoration: const InputDecoration(labelText: 'City and state', hintText: 'Keffi, Nasarawa', helperText: 'Do not enter your street address.'), validator: (value) => (value ?? '').trim().isEmpty ? 'Enter your city and state.' : null),
+                  DropdownButtonFormField<String>(isExpanded: true, initialValue: _state, decoration: const InputDecoration(labelText: 'State or FCT'), items: [for (final state in _datingStates) DropdownMenuItem(value: state, child: Text(state))], onChanged: _busy ? null : (value) => setState(() => _state = value), validator: (value) => value == null ? 'Choose your state.' : null),
+                  const SizedBox(height: 12),
+                  TextFormField(controller: _location, enabled: !_busy, maxLength: 50, decoration: const InputDecoration(labelText: 'City or town', hintText: 'Keffi', helperText: 'Do not enter your street address.'), validator: (value) => (value ?? '').trim().isEmpty || value!.contains(',') ? 'Enter a city or town without commas.' : null),
                   const SizedBox(height: 12),
                   TextFormField(controller: _bio, maxLength: 500, maxLines: 4,
                     enabled: !_busy,
