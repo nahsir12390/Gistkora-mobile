@@ -30,7 +30,7 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
     body: IndexedStack(
       index: _tab,
       children: [
-        const SocialFeed(),
+        SocialFeed(onDiscover: () => _select(1)),
         if (_loaded.contains(1))
           PeoplePage(onCommunities: () => _select(3))
         else
