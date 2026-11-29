@@ -301,7 +301,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
             if (_text.trim().isNotEmpty || _images.isNotEmpty) {
               if (!await confirmAction(context, 'Close without saving current changes?') || !mounted) return;
             }
-            if (mounted) Navigator.pop(context);
+            if (context.mounted) Navigator.pop(context);
           },
           child: const Text('Cancel'),
         ),
