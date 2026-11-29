@@ -98,13 +98,15 @@ class ApiClient {
         final payload = error.response?.data;
         final details = payload is Map ? payload['error'] : null;
         final code = details is Map ? details['code'] : null;
+        final fields = details is Map ? details['fields'] ?? details['errors'] : null;
+        final validation = fields is Map ? fields.values.expand((value) => value is List ? value : [value]).whereType<String>().join('\n') : '';
         throw ApiFailure(
           switch (status) {
             401 => 'Your session has expired.',
             403 => 'This action is unavailable for your account.',
             404 => 'This content is unavailable.',
             409 => 'This action conflicts with the current state. Refresh and try again.',
-            422 => 'Check the submitted information and try again.',
+            422 => validation.isNotEmpty ? validation : 'Check the submitted information and try again.',
             429 => 'Please wait before trying again.',
             500 || 502 || 503 || 504 => 'GistKora is having a server problem. Please try again shortly.',
             413 => 'The upload is too large. Choose a smaller file.',
