@@ -320,9 +320,13 @@ void main() {
         repo,
         Scaffold(body: RelationshipControls(12, onBlock: () => blocked = true)),
       );
+      await tester.tap(find.byTooltip('Safety options'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Report'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Spam'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Safety options'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Block'));
       await tester.pumpAndSettle();
