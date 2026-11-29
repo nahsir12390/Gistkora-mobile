@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:gistkora/app/gistkora_app.dart';
 import 'package:gistkora/features/auth/session.dart';
 import 'package:gistkora/features/home/signed_in_home.dart';
@@ -8,6 +9,7 @@ import 'package:gistkora/features/preview/screens.dart';
 import 'package:gistkora/features/social/social_api.dart';
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   testWidgets('signed-out launch uses official welcome and no demo entry', (
     tester,
   ) async {
