@@ -24,8 +24,9 @@ final homeDataProvider = FutureProvider.autoDispose
     }, retry: (_, _) => null);
 
 class SocialFeed extends ConsumerStatefulWidget {
-  const SocialFeed({super.key, this.path = 'feed', this.title = 'Home'});
+  const SocialFeed({super.key, this.path = 'feed', this.title = 'Home', this.onDiscover});
   final String path, title;
+  final VoidCallback? onDiscover;
 
   @override
   ConsumerState<SocialFeed> createState() => _SocialFeedState();
@@ -138,11 +139,25 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
     final profile = _home ? ref.watch(socialData('me/profile')).value : null;
     final displayName = (profile?['display_name'] as String?)?.trim();
     final posts = rows.values.toList();
+    Future<void> compose() async {
+      final posted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => GistComposer(limits ?? const {}),
+      );
+      if (posted == true && mounted) {
+        socialMessage(this.context, 'Gist published.');
+        await _refresh();
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+      }
+    }
     return Scaffold(
       appBar: AppBar(
         title: _home
-            ? Image.asset(Brand.logo, width: 126, semanticLabel: 'GistKora')
+            ? Image.asset(Brand.logo, width: 156, semanticLabel: 'GistKora')
             : Text(widget.title),
+        centerTitle: !_home,
+        actions: [if (_home && widget.onDiscover != null) IconButton(tooltip: 'Find people', onPressed: widget.onDiscover, icon: const Icon(Icons.search_rounded))],
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
@@ -169,25 +184,58 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                       ),
                     Text(
                       'What’s the gist today?',
-                      style: Theme.of(context).textTheme.headlineMedium,
+                      style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     const SizedBox(height: 10),
-                    BrandButton(
-                      'Share a gist',
-                      icon: Icons.edit_outlined,
-                      onPressed: () async {
-                        final posted = await showDialog<bool>(
-                          context: context,
-                          barrierDismissible: false,
-                          builder: (_) => GistComposer(limits ?? const {}),
-                        );
-                        if (posted == true && mounted) {
-                          socialMessage(this.context, 'Gist published.');
-                          await _refresh();
-                          if (_scroll.hasClients) _scroll.jumpTo(0);
-                        }
-                      },
+                    BrandCard(
+                      child: Column(children: [
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: compose,
+                          child: Row(children: [
+                            SocialImage(profile?['photo_path'] as String?, avatar: true),
+                            const SizedBox(width: 12),
+                            const Expanded(child: Text('What’s on your mind?', style: TextStyle(color: Brand.muted))),
+                          ]),
+                        ),
+                        const Divider(height: 22, color: Brand.border),
+                        Row(children: [
+                          TextButton.icon(onPressed: compose, icon: const Icon(Icons.image_outlined), label: const Text('Photo')),
+                          const Spacer(),
+                          FilledButton(onPressed: compose, child: const Text('Share a gist')),
+                        ]),
+                      ]),
                     ),
+                    if (widget.onDiscover != null) ...[
+                      const SizedBox(height: 12),
+                      Material(
+                        color: Brand.blush,
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: widget.onDiscover,
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Row(children: [
+                              const Expanded(child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Find your kind of people', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                                  SizedBox(height: 4),
+                                  Text('New connections. New possibilities.'),
+                                  SizedBox(height: 8),
+                                  Text('Explore people', style: TextStyle(color: Brand.actionInk, fontWeight: FontWeight.w700)),
+                                ],
+                              )),
+                              const SizedBox(width: 12),
+                              const Icon(Icons.favorite_rounded, color: Brand.actionInk, size: 36),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    Text('Latest gists', style: Theme.of(context).textTheme.titleMedium),
                   ],
                 ),
               );
@@ -355,8 +403,12 @@ class _GistCardState extends ConsumerState<GistCard> {
           : rawTimestamp,
     )?.toLocal();
     final locale = MaterialLocalizations.of(context);
+    final elapsed = parsedTimestamp == null ? null : DateTime.now().difference(parsedTimestamp);
     final date = parsedTimestamp == null
         ? ''
+        : elapsed != null && !elapsed.isNegative && elapsed.inMinutes < 1 ? 'Just now'
+        : elapsed != null && !elapsed.isNegative && elapsed.inHours < 1 ? '${elapsed.inMinutes}m ago'
+        : elapsed != null && !elapsed.isNegative && elapsed.inDays < 1 ? '${elapsed.inHours}h ago'
         : '${locale.formatShortDate(parsedTimestamp)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(parsedTimestamp))}';
     final liked = _post['liked'] == true;
     return BrandCard(
@@ -371,12 +423,15 @@ class _GistCardState extends ConsumerState<GistCard> {
             ),
             title: Text(
               author?['display_name'] as String? ?? 'GistKora member',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(
               [
                 if (username != null) '@$username',
                 if (date.isNotEmpty) date,
               ].join(' · '),
+              maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
             onTap: username == null || owner
                 ? null
@@ -425,12 +480,12 @@ class _GistCardState extends ConsumerState<GistCard> {
               TextButton.icon(
                 onPressed: _busy ? null : _like,
                 icon: Icon(liked ? Icons.favorite : Icons.favorite_border),
-                label: Text('${_post['like_count'] ?? 0} likes'),
+                label: Text('${_post['like_count'] ?? 0} ${_post['like_count'] == 1 ? 'like' : 'likes'}'),
               ),
               TextButton.icon(
                 onPressed: widget.details ? null : _details,
                 icon: const Icon(Icons.chat_bubble_outline),
-                label: Text('${_post['comment_count'] ?? 0} replies'),
+                label: Text('${_post['comment_count'] ?? 0} ${_post['comment_count'] == 1 ? 'reply' : 'replies'}'),
               ),
             ],
           ),
