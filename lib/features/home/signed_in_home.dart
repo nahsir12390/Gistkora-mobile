@@ -365,6 +365,8 @@ class _DatingProfileEditor extends ConsumerStatefulWidget {
 
 class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
   final _bio = TextEditingController();
+  final _datingName = TextEditingController();
+  bool _shareBiography = false;
   final _location = TextEditingController();
   String? _state;
   DateTime? _birth;
@@ -385,6 +387,7 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
   @override
   void dispose() {
     _bio.dispose();
+    _datingName.dispose();
     _location.dispose();
     super.dispose();
   }
@@ -397,6 +400,8 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
       await ref.read(authRepositoryProvider).accountData('me/dating/profile',
         method: 'PATCH', body: {
           'biography': _bio.text.trim(),
+          'dating_display_name': _datingName.text.trim().isEmpty ? null : _datingName.text.trim(),
+          'share_biography': _shareBiography,
           if (!_birthLocked) 'birth_date': _date(_birth!),
           'location': '${_location.text.trim()}, $_state',
           'dating_intention_id': _intention,
@@ -427,6 +432,8 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
           if (!_initialized) {
             _initialized = true;
             _bio.text = data['biography'] as String? ?? '';
+            _datingName.text = data['dating_display_name'] as String? ?? '';
+            _shareBiography = data['share_biography'] == true;
             _birth = DateTime.tryParse(data['birth_date']?.toString() ?? '');
             _birthLocked = _birth != null;
             final savedLocation = data['location'] as String? ?? '';
@@ -452,6 +459,8 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                   const SizedBox(height: 12),
                   TextFormField(controller: _location, enabled: !_busy, maxLength: 50, decoration: const InputDecoration(labelText: 'City or town', hintText: 'Keffi', helperText: 'Do not enter your street address.'), validator: (value) => (value ?? '').trim().isEmpty || value!.contains(',') ? 'Enter a city or town without commas.' : null),
                   const SizedBox(height: 12),
+                  TextFormField(controller: _datingName, enabled: !_busy, maxLength: 50, decoration: const InputDecoration(labelText: 'Dating display name', helperText: 'Visible to eligible dating candidates when discoverable.')),
+                  const SizedBox(height: 12),
                   TextFormField(controller: _bio, maxLength: 500, maxLines: 4,
                     enabled: !_busy,
                     decoration: const InputDecoration(labelText: 'About me'),
@@ -465,8 +474,9 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                     onChanged: _busy ? null : (value) => setState(() => _intention = value),
                     validator: (value) => value == null ? 'Choose your intention.' : null,
                   ),
+                  SwitchListTile(title: const Text('Share my dating biography'), subtitle: const Text('Show your About me to eligible dating candidates. Avoid contact details.'), value: _shareBiography, onChanged: _busy ? null : (value) => setState(() => _shareBiography = value)),
                   SwitchListTile(title: const Text('Discoverable in dating'),
-                    subtitle: const Text('Allow eligible people to discover your dating profile when discovery is enabled.'),
+                    subtitle: const Text('Show your dating name, age, state and intention to eligible dating candidates.'),
                     value: _visible, onChanged: _busy ? null : (value) => setState(() => _visible = value)),
                   BrandButton(_busy ? 'Saving…' : 'Save dating profile', onPressed: _busy ? null : _save),
                 ],
@@ -686,8 +696,9 @@ class _DatingDiscoveryPageState extends ConsumerState<_DatingDiscoveryPage> {
                   borderRadius: BorderRadius.circular(18)),
                   child: const Icon(Icons.favorite_border_rounded, size: 56, color: Brand.actionInk)),
                 const SizedBox(height: 14),
-                Text('Age ${candidate['age'] ?? '—'}', style: Theme.of(context).textTheme.headlineSmall),
+                Text('${candidate['display_name'] ?? 'Dating profile'}, ${candidate['age'] ?? '—'}', style: Theme.of(context).textTheme.headlineSmall),
                 Text(candidate['state']?.toString() ?? 'Nigeria'),
+                if (candidate['biography'] case final String bio) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(bio)),
                 if (candidate['intention'] case final Map intention) BrandChip(intention['name']?.toString() ?? 'Dating'),
                 const SizedBox(height: 14),
                 Row(children: [
