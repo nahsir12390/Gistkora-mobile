@@ -202,8 +202,7 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
           .read(authRepositoryProvider)
           .accountData('$_base/$suffix', method: method);
       if (!mounted) return;
-      ref.invalidate(socialData('$_base/relationship'));
-      ref.invalidate(socialData('me/connections'));
+      ref.read(relationshipRevision.notifier).changed();
       if (suffix == 'block') widget.onBlock?.call();
     } catch (error) {
       if (mounted) {
@@ -679,7 +678,9 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    ref.listen(relationshipRevision, (_, _) => _load(reset: true));
+    return Scaffold(
     appBar: AppBar(title: const Text('Discover people')),
     body: RefreshIndicator(
       onRefresh: () => _load(reset: true),
@@ -758,6 +759,7 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
       ),
     ),
   );
+  }
 }
 
 class NetworkLists extends StatefulWidget {
@@ -971,8 +973,7 @@ class _NetworkListState extends ConsumerState<_NetworkList> {
           _paged = false;
           _cursor = null;
         });
-        ref.invalidate(socialData);
-        ref.invalidate(homeDataProvider);
+        ref.read(relationshipRevision.notifier).changed();
       }
     } catch (error) {
       if (mounted) socialMessage(context, socialError(error));
