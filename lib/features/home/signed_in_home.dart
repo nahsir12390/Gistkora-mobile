@@ -450,7 +450,7 @@ class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEdit
   final _form = GlobalKey<FormState>();
   final _min = TextEditingController();
   final _max = TextEditingController();
-  final _location = TextEditingController();
+  String? _preferredState;
   final _interests = <int>{};
   int? _intention;
   bool _initialized = false, _busy = false;
@@ -459,7 +459,6 @@ class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEdit
   void dispose() {
     _min.dispose();
     _max.dispose();
-    _location.dispose();
     super.dispose();
   }
 
@@ -484,7 +483,7 @@ class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEdit
         method: 'PUT', body: {
           'min_age': int.tryParse(_min.text.trim()),
           'max_age': int.tryParse(_max.text.trim()),
-          'location_preference': _location.text.trim().isEmpty ? null : _location.text.trim(),
+          'location_preference': _preferredState,
           'dating_intention_id': _intention,
           'interest_ids': _interests.toList(),
         });
@@ -527,7 +526,7 @@ class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEdit
       _initialized = true;
       _min.text = saved['min_age']?.toString() ?? '';
       _max.text = saved['max_age']?.toString() ?? '';
-      _location.text = saved['location_preference'] as String? ?? '';
+      _preferredState = _datingStateOf(saved['location_preference'] as String? ?? '');
       _intention = recordId(saved['dating_intention_id']);
       _interests.addAll((saved['interest_ids'] as List? ?? []).map(recordId).whereType<int>());
     }
@@ -545,8 +544,11 @@ class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEdit
             keyboardType: TextInputType.number, validator: _ageError,
             decoration: const InputDecoration(labelText: 'Maximum age')),
         const SizedBox(height: 12),
-        TextFormField(controller: _location, enabled: !_busy, maxLength: 80,
-          decoration: const InputDecoration(labelText: 'Preferred location')),
+        DropdownButtonFormField<String>(isExpanded: true, initialValue: _preferredState,
+          decoration: const InputDecoration(labelText: 'Preferred state or FCT'),
+          items: [const DropdownMenuItem<String>(value: null, child: Text('Anywhere in Nigeria')), for (final state in _datingStates) DropdownMenuItem(value: state, child: Text(state))],
+          onChanged: _busy ? null : (value) => setState(() => _preferredState = value)),
+        const SizedBox(height: 12),
         DropdownButtonFormField<int>(
                     isExpanded: true,
           initialValue: choices.any((row) => recordId(row['id']) == _intention) ? _intention : null,
