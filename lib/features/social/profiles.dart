@@ -225,8 +225,13 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
           .read(authRepositoryProvider)
           .accountData('$_base/$suffix', method: method);
       if (!mounted) return;
-      ref.read(relationshipRevision.notifier).changed();
-      if (suffix == 'block') widget.onBlock?.call();
+      if (suffix == 'block' || (suffix == 'connection' && method == 'DELETE')) {
+        ref.read(relationshipRevision.notifier).changed();
+        if (suffix == 'block') widget.onBlock?.call();
+      } else {
+        ref.invalidate(socialData('$_base/relationship'));
+        ref.read(networkRevision.notifier).changed();
+      }
     } catch (error) {
       if (mounted) {
         ref.invalidate(socialData('$_base/relationship'));
@@ -264,6 +269,7 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
     return ref
         .watch(provider)
         .when(
+          skipLoadingOnRefresh: true,
           loading: () => const BrandSkeleton(),
           error: (error, _) => BrandState(
             'Relationship unavailable',
