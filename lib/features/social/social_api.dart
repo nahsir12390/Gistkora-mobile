@@ -47,7 +47,10 @@ class SocialImage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final fallback = Icon(avatar ? Icons.person_outline : Icons.image_outlined);
-    final bytes = path == null ? null : ref.watch(protectedMedia(path!)).value;
+    final state = path == null ? null : ref.watch(protectedMedia(path!));
+    final bytes = state == null || state.isLoading || state.hasError
+        ? null
+        : state.value;
     final image = bytes == null || bytes.isEmpty
         ? fallback
         : Image.memory(
