@@ -315,6 +315,18 @@ class _DatingProfileEditor extends ConsumerStatefulWidget {
 
 class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
   final _bio = TextEditingController();
+  final _location = TextEditingController();
+  DateTime? _birth;
+  bool _birthLocked = false;
+
+  String _date(DateTime value) => '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
+
+  Future<void> _pickBirth() async {
+    final today = DateTime.now();
+    final latest = DateTime(today.year - 18, today.month, today.day);
+    final selected = await showDatePicker(context: context, initialDate: _birth ?? latest, firstDate: DateTime(today.year - 120, today.month, today.day), lastDate: latest, helpText: 'Select your date of birth');
+    if (mounted && selected != null) setState(() => _birth = selected);
+  }
   final _form = GlobalKey<FormState>();
   int? _intention;
   bool _visible = false, _initialized = false, _busy = false;
@@ -322,16 +334,20 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
   @override
   void dispose() {
     _bio.dispose();
+    _location.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
     if (_busy || !_form.currentState!.validate() || _intention == null) return;
+    if (_birth == null) { socialMessage(context, 'Select your date of birth.'); return; }
     setState(() => _busy = true);
     try {
       await ref.read(authRepositoryProvider).accountData('me/dating/profile',
         method: 'PATCH', body: {
           'biography': _bio.text.trim(),
+          if (!_birthLocked) 'birth_date': _date(_birth!),
+          'location': _location.text.trim(),
           'dating_intention_id': _intention,
           'visibility': _visible ? 'discoverable' : 'hidden',
         });
@@ -360,6 +376,9 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
           if (!_initialized) {
             _initialized = true;
             _bio.text = data['biography'] as String? ?? '';
+            _birth = DateTime.tryParse(data['birth_date']?.toString() ?? '');
+            _birthLocked = _birth != null;
+            _location.text = data['location'] as String? ?? '';
             _intention = recordId(data['dating_intention_id']);
             _visible = data['visibility'] == 'discoverable';
           }
@@ -374,6 +393,10 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                 children: [
                   const Text('Your dating profile is separate from your social profile.'),
                   const SizedBox(height: 16),
+                  ListTile(contentPadding: EdgeInsets.zero, title: Text(_birth == null ? 'Select date of birth' : _date(_birth!)), subtitle: Text(_birthLocked ? 'Contact support to correct your birth date.' : '18+ only. Your full birth date stays private and cannot be changed after saving.'), trailing: Icon(_birthLocked ? Icons.lock_outline : Icons.calendar_today), onTap: _busy || _birthLocked ? null : _pickBirth),
+                  const SizedBox(height: 12),
+                  TextFormField(controller: _location, enabled: !_busy, maxLength: 80, decoration: const InputDecoration(labelText: 'City and state', hintText: 'Keffi, Nasarawa', helperText: 'Do not enter your street address.'), validator: (value) => (value ?? '').trim().isEmpty ? 'Enter your city and state.' : null),
+                  const SizedBox(height: 12),
                   TextFormField(controller: _bio, maxLength: 500, maxLines: 4,
                     enabled: !_busy,
                     decoration: const InputDecoration(labelText: 'About me'),
