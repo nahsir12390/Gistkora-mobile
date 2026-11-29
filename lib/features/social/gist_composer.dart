@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +25,59 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   bool _busy = false, _picking = false;
   String? _error;
   double? _progress;
+  String? _draftKey;
+  bool _restoring = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.post == null) {
+      _restoring = true;
+      Future.microtask(_restoreDraft);
+    }
+  }
+
+  Future<void> _restoreDraft() async {
+    try {
+      if (!mounted) return;
+      final repo = ref.read(authRepositoryProvider);
+      final profile = await repo.accountData('me/profile');
+      final id = recordId(profile['user_id']);
+      if (id == null || !mounted) return;
+      final key = 'gist_draft_v1_$id';
+      final raw = await repo.storage.read(key: key);
+      if (!mounted) return;
+      final current = await repo.accountData('me/profile');
+      if (!mounted || recordId(current['user_id']) != id) return;
+      _draftKey = key;
+      if (raw != null) {
+        final draft = jsonDecode(raw) as Map;
+        _text = draft['body'] as String? ?? '';
+        final visibility = draft['visibility'];
+        if (['private', 'connections', 'public'].contains(visibility)) {
+          _visibility = visibility as String;
+        }
+      }
+    } catch (_) {
+      if (mounted) _error = 'Could not restore your saved draft.';
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  Future<void> _keepDraft() async {
+    if (_busy || _draftKey == null) return;
+    setState(() => _busy = true);
+    try {
+      final repo = ref.read(authRepositoryProvider);
+      final profile = await repo.accountData('me/profile');
+      if (_draftKey != 'gist_draft_v1_${recordId(profile['user_id'])}') throw StateError('Account changed');
+      await repo.storage.write(key: _draftKey!, value: jsonEncode({'body': _text, 'visibility': _visibility}));
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) setState(() { _busy = false; _error = 'Could not save your draft. Try again.'; });
+    }
+  }
   int get _bodyLimit => recordId(widget.limits['body']) ?? 2000;
   int get _imageLimit => recordId(widget.limits['image_count']) ?? 4;
   int get _maxBytes => (recordId(widget.limits['image_kib']) ?? 2048) * 1024;
@@ -101,6 +156,9 @@ class _GistComposerState extends ConsumerState<GistComposer> {
           },
         );
       }
+      if (_draftKey != null) {
+        try { await repo.storage.delete(key: _draftKey!); } catch (_) { /* Publication already succeeded. */ }
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (mounted) {
@@ -120,7 +178,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) => _restoring ? const AlertDialog(content: LinearProgressIndicator()) : PopScope(
     canPop: !_busy,
     child: AlertDialog(
       title: Text(widget.post == null ? 'Share a gist' : 'Edit gist'),
@@ -218,8 +276,15 @@ class _GistComposerState extends ConsumerState<GistComposer> {
         ),
       ),
       actions: [
+        if (widget.post == null && _draftKey != null)
+          TextButton(onPressed: _busy ? null : _keepDraft, child: const Text('Save text draft')),
         TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
+          onPressed: _busy ? null : () async {
+            if (_text.trim().isNotEmpty || _images.isNotEmpty) {
+              if (!await confirmAction(context, 'Close without saving current changes?') || !mounted) return;
+            }
+            if (mounted) Navigator.pop(context);
+          },
           child: const Text('Cancel'),
         ),
         FilledButton(
