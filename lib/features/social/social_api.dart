@@ -17,6 +17,8 @@ class RelationshipRevision extends Notifier<int> {
   void changed() => state++;
 }
 
+final networkRevision = NotifierProvider<RelationshipRevision, int>(RelationshipRevision.new);
+
 typedef Json = Map<String, dynamic>;
 List<Json> items(Object? value) =>
     (value as List? ?? []).whereType<Json>().toList();
@@ -25,6 +27,9 @@ int? recordId(Object? value) => int.tryParse(value.toString());
 final socialData = FutureProvider.autoDispose.family<Json, String>((ref, path) {
   ref.watch(sessionProvider);
   ref.watch(relationshipRevision);
+  if (path.startsWith('me/') && path != 'me/profile') {
+    ref.watch(networkRevision);
+  }
   final token = CancelToken();
   ref.onDispose(token.cancel);
   return ref
