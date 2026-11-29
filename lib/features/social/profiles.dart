@@ -82,18 +82,18 @@ class SocialProfile extends ConsumerWidget {
                             alignment: Alignment.topCenter,
                             children: [
                               Container(
-                                height: 88,
+                                height: 64,
                                 decoration: BoxDecoration(
                                   gradient: const LinearGradient(colors: [Brand.plum, Brand.purple, Brand.coral]),
                                   borderRadius: BorderRadius.circular(16),
                                 ),
                               ),
                               Padding(
-                                padding: const EdgeInsets.only(top: 30),
+                                padding: const EdgeInsets.only(top: 18),
                                 child: Container(
                                   padding: const EdgeInsets.all(4),
                                   decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                                  child: SocialImage(photo?['path'] as String?, avatar: true, avatarSize: 108),
+                                  child: SocialImage(photo?['path'] as String?, avatar: true, avatarSize: 84),
                                 ),
                               ),
                             ],
@@ -102,10 +102,10 @@ class SocialProfile extends ConsumerWidget {
                           Text(
                             data['display_name'] as String? ?? 'GistKora member',
                             textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.headlineSmall,
+                            style: Theme.of(context).textTheme.titleLarge,
                           ),
                           if (handle != null)
-                            Text('@$handle', style: const TextStyle(color: Brand.muted)),
+                            Text('@$handle', style: const TextStyle(color: Brand.muted, fontSize: 13, fontWeight: FontWeight.w400)),
                           if (own) ...[
                             const SizedBox(height: 8),
                             BrandChip(data['visibility'] == 'public' ? 'Public profile' : 'Private profile',
@@ -114,13 +114,13 @@ class SocialProfile extends ConsumerWidget {
                           ],
                           if ((data['biography'] as String? ?? '').isNotEmpty)
                             Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              child: Text(data['biography'] as String, textAlign: TextAlign.center),
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Text(data['biography'] as String, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400)),
                             ),
                           if (items(data['interests']).isNotEmpty) ...[
                             const Divider(color: Brand.border),
                             const SizedBox(height: 6),
-                            Align(alignment: Alignment.centerLeft, child: Text('Interests', style: Theme.of(context).textTheme.titleMedium)),
+                            Align(alignment: Alignment.centerLeft, child: const Text('Interests', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
                             const SizedBox(height: 10),
                           ],
                           Align(alignment: Alignment.centerLeft, child: Wrap(
@@ -178,7 +178,7 @@ class SocialProfile extends ConsumerWidget {
                       BrandCard(padding: EdgeInsets.zero, child: ListTile(
                         leading: const Icon(Icons.grid_view_rounded, color: Brand.actionInk),
                         title: Text(own ? 'My gists' : 'View gists'),
-                        subtitle: const Text('Explore posts and conversations'),
+                        subtitle: const Text('Posts and conversations', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: Brand.muted)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.push(
                           context,
@@ -287,50 +287,56 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
               'connected' => [('Remove connection', 'connection', 'DELETE')],
               _ => [if (data['can_request_connection'] != false) ('Send connection request', 'connection', 'PUT')],
             };
-            return Column(
-              children: [
-                Text(switch (connection) {
-                  'outgoing_pending' => 'Request sent',
-                  'incoming_pending' => 'Incoming request',
-                  'connected' => 'Connected',
-                  _ => data['can_request_connection'] == false ? 'This member is not accepting connection requests.' : 'Connect through a gist or send a request.',
-                }),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    OutlinedButton(
-                      onPressed: _busy || (!following && data['can_follow'] == false)
-                          ? null
-                          : () =>
-                                _mutate('follow', following ? 'DELETE' : 'PUT'),
-                      child: Text(following ? 'Unfollow' : 'Follow'),
+            return BrandCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Expanded(child: Text(switch (connection) {
+                      'outgoing_pending' => 'Request sent',
+                      'incoming_pending' => 'Incoming request',
+                      'connected' => 'Connected',
+                      _ => 'Get to know each other',
+                    }, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))),
+                    PopupMenuButton<String>(
+                      tooltip: 'Safety options',
+                      enabled: !_busy,
+                      onSelected: (value) async {
+                        if (value == 'report') {
+                          await _report();
+                        } else if (await confirmAction(context, 'Block this account?') && mounted) {
+                          await _mutate('block', 'PUT');
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'report', child: Text('Report')),
+                        PopupMenuItem(value: 'block', child: Text('Block')),
+                      ],
                     ),
-                    for (final (label, path, method) in actions)
-                      OutlinedButton(
-                        onPressed: _busy ? null : () => _mutate(path, method),
-                        child: Text(label),
-                      ),
-                    TextButton(
-                      onPressed: _busy ? null : _report,
-                      child: const Text('Report'),
+                  ]),
+                  if (connection == 'none')
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(data['can_request_connection'] == false
+                        ? 'This member is not accepting connection requests.'
+                        : 'Connect to start a private conversation.',
+                        style: const TextStyle(fontSize: 12, color: Brand.muted, fontWeight: FontWeight.w400)),
                     ),
-                    TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () async {
-                              if (await confirmAction(
-                                    context,
-                                    'Block this account?',
-                                  ) &&
-                                  mounted) {
-                                await _mutate('block', 'PUT');
-                              }
-                            },
-                      child: const Text('Block'),
-                    ),
+                  for (final (label, path, method) in actions) ...[
+                    if (connection == 'none' || path == 'connection/accept')
+                      BrandButton(label, icon: Icons.person_add_alt_1_outlined,
+                        onPressed: _busy ? null : () => _mutate(path, method))
+                    else
+                      BrandButton(label, secondary: true,
+                        onPressed: _busy ? null : () => _mutate(path, method)),
+                    const SizedBox(height: 8),
                   ],
-                ),
-              ],
+                  BrandButton(following ? 'Unfollow' : 'Follow',
+                    secondary: true, icon: following ? Icons.check : Icons.add,
+                    onPressed: _busy || (!following && data['can_follow'] == false)
+                      ? null : () => _mutate('follow', following ? 'DELETE' : 'PUT')),
+                ],
+              ),
             );
           },
         );
