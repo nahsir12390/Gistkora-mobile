@@ -119,9 +119,6 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
         _next = null;
         _error = null;
       }
-      if (next.error case ApiFailure(status: 401)) {
-        ref.invalidate(sessionProvider);
-      }
     });
     final state = ref.watch(provider);
     final page = state.value;
