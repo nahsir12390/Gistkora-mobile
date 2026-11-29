@@ -98,7 +98,7 @@ final googleIdentityProvider = Provider<GoogleIdentityProvider>(
   (ref) => NativeGoogleIdentity(),
 );
 final storageProvider = Provider((ref) => const FlutterSecureStorage());
-final authRepositoryProvider = Provider(
+final Provider<AuthRepository> authRepositoryProvider = Provider<AuthRepository>(
   (ref) => AuthRepository(
     ref.watch(apiProvider),
     ref.watch(storageProvider),
@@ -314,7 +314,7 @@ class AuthRepository {
   }
 }
 
-final sessionProvider = FutureProvider<AccountSession?>(retry: (_, _) => null, (
+final FutureProvider<AccountSession?> sessionProvider = FutureProvider<AccountSession?>(retry: (_, _) => null, (
   ref,
 ) async {
   final storage = ref.watch(storageProvider);
