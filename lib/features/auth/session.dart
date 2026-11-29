@@ -99,11 +99,16 @@ final googleIdentityProvider = Provider<GoogleIdentityProvider>(
 );
 final storageProvider = Provider((ref) => const FlutterSecureStorage());
 final authRepositoryProvider = Provider(
-  (ref) => AuthRepository(ref.watch(apiProvider), ref.watch(storageProvider)),
+  (ref) => AuthRepository(
+    ref.watch(apiProvider),
+    ref.watch(storageProvider),
+    onUnauthorized: () => ref.invalidate(sessionProvider),
+  ),
 );
 
 class AuthRepository {
-  const AuthRepository(this.api, this.storage);
+  const AuthRepository(this.api, this.storage, {this.onUnauthorized});
+  final VoidCallback? onUnauthorized;
   static const key = 'sanctum_session';
   final ApiClient api;
   final FlutterSecureStorage storage;
@@ -214,19 +219,50 @@ class AuthRepository {
     CancelToken? cancel,
     ProgressCallback? progress,
     bool list = false,
-  }) async => api.data(
-    path,
-    method: method,
-    token: await _requireToken(),
-    query: query,
-    body: body,
-    cancel: cancel,
-    progress: progress,
-    list: list,
-  );
+  }) async {
+    final token = await _requireToken();
+    try {
+      final result = await api.data(
+        path,
+        method: method,
+        token: token,
+        query: query,
+        body: body,
+        cancel: cancel,
+        progress: progress,
+        list: list,
+      );
+      if (await storage.read(key: key) != token) {
+        throw const ApiFailure('The account session changed.');
+      }
+      return result;
+    } on ApiFailure catch (error) {
+      if (error.status == 401 && await storage.read(key: key) == token) {
+        onUnauthorized?.call();
+      }
+      rethrow;
+    }
+  }
 
   Future<Uint8List> accountImage(String path, CancelToken cancel) async =>
-      api.protectedImage(path, await _requireToken(), cancel);
+      _accountImage(path, cancel);
+
+  Future<Uint8List> _accountImage(String path, CancelToken cancel) async {
+    final token = await _requireToken();
+    try {
+      final bytes = await api.protectedImage(path, token, cancel);
+      if (await storage.read(key: key) != token) {
+        throw const ApiFailure('The account session changed.');
+      }
+      return bytes;
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 401 &&
+          await storage.read(key: key) == token) {
+        onUnauthorized?.call();
+      }
+      rethrow;
+    }
+  }
 
   Future<void> declareAge(bool adult, String policyVersion) async {
     await api.data(
@@ -288,7 +324,9 @@ final sessionProvider = FutureProvider<AccountSession?>(retry: (_, _) => null, (
     return await ref.read(authRepositoryProvider).restore(token);
   } on ApiFailure catch (error) {
     if (error.status != 401) rethrow;
-    await storage.delete(key: AuthRepository.key);
+    if (await storage.read(key: AuthRepository.key) == token) {
+      await storage.delete(key: AuthRepository.key);
+    }
     return null;
   }
 });
