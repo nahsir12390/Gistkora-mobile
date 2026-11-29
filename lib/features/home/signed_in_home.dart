@@ -278,6 +278,9 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                           await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const _DatingProfileEditor()));
                           if (mounted) ref.invalidate(provider);
                         }),
+                      BrandButton('Dating preferences', secondary: true,
+                        onPressed: _busy ? null : () => Navigator.push(context,
+                          MaterialPageRoute<void>(builder: (_) => const _DatingPreferencesEditor()))),
                       BrandButton(participation == 'paused' ? 'Resume dating' : 'Pause dating',
                         secondary: true, onPressed: _busy ? null : () => _change('pause', {'paused': participation != 'paused'})),
                       BrandButton('Opt out of dating', secondary: true,
@@ -387,5 +390,146 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
         },
       ),
     );
+  }
+}
+
+class _DatingPreferencesEditor extends ConsumerStatefulWidget {
+  const _DatingPreferencesEditor();
+
+  @override
+  ConsumerState<_DatingPreferencesEditor> createState() => _DatingPreferencesEditorState();
+}
+
+class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEditor> {
+  final _form = GlobalKey<FormState>();
+  final _min = TextEditingController();
+  final _max = TextEditingController();
+  final _location = TextEditingController();
+  final _interests = <int>{};
+  int? _intention;
+  bool _initialized = false, _busy = false;
+
+  @override
+  void dispose() {
+    _min.dispose();
+    _max.dispose();
+    _location.dispose();
+    super.dispose();
+  }
+
+  String? _ageError(String? value) {
+    if ((value ?? '').trim().isEmpty) {
+      return _min.text.trim().isEmpty && _max.text.trim().isEmpty
+          ? null : 'Enter both ages.';
+    }
+    final age = int.tryParse(value!.trim());
+    if (age == null || age < 18 || age > 120) return 'Enter an age from 18 to 120.';
+    final min = int.tryParse(_min.text.trim());
+    final max = int.tryParse(_max.text.trim());
+    if (min != null && max != null && min > max) return 'Minimum must not exceed maximum.';
+    return null;
+  }
+
+  Future<void> _save() async {
+    if (_busy || !_form.currentState!.validate()) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(authRepositoryProvider).accountData('me/dating/preferences',
+        method: 'PUT', body: {
+          'min_age': int.tryParse(_min.text.trim()),
+          'max_age': int.tryParse(_max.text.trim()),
+          'location_preference': _location.text.trim().isEmpty ? null : _location.text.trim(),
+          'dating_intention_id': _intention,
+          'interest_ids': _interests.toList(),
+        });
+      if (!mounted) return;
+      ref.invalidate(socialData('me/dating/preferences'));
+      ref.invalidate(socialData('me/dating/status'));
+      socialMessage(context, 'Dating preferences saved.');
+      Navigator.pop(context);
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preferences = socialData('me/dating/preferences');
+    final saved = ref.watch(preferences);
+    final intentions = ref.watch(_datingIntentions);
+    final interests = ref.watch(socialData('interests'));
+    final error = saved.error ?? intentions.error ?? interests.error;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Dating preferences')),
+      body: error != null
+          ? BrandState('Preferences unavailable', socialError(error),
+              action: BrandButton('Retry', onPressed: () {
+                ref.invalidate(preferences);
+                ref.invalidate(_datingIntentions);
+                ref.invalidate(socialData('interests'));
+              }))
+          : saved.isLoading || intentions.isLoading || interests.isLoading
+              ? const BrandSkeleton()
+              : _editor(saved.requireValue, intentions.requireValue, interests.requireValue),
+    );
+  }
+
+  Widget _editor(Json saved, Json intentions, Json interests) {
+    if (!_initialized) {
+      _initialized = true;
+      _min.text = saved['min_age']?.toString() ?? '';
+      _max.text = saved['max_age']?.toString() ?? '';
+      _location.text = saved['location_preference'] as String? ?? '';
+      _intention = recordId(saved['dating_intention_id']);
+      _interests.addAll((saved['interest_ids'] as List? ?? []).map(recordId).whereType<int>());
+    }
+    final choices = items(intentions['items']).where((row) => recordId(row['id']) != null).toList();
+    return Form(key: _form, child: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('Tell us what you are looking for. These preferences are optional and separate from your public profile.'),
+        const SizedBox(height: 16),
+        Row(children: [
+          Expanded(child: TextFormField(controller: _min, enabled: !_busy,
+            keyboardType: TextInputType.number, validator: _ageError,
+            decoration: const InputDecoration(labelText: 'Minimum age'))),
+          const SizedBox(width: 12),
+          Expanded(child: TextFormField(controller: _max, enabled: !_busy,
+            keyboardType: TextInputType.number, validator: _ageError,
+            decoration: const InputDecoration(labelText: 'Maximum age'))),
+        ]),
+        const SizedBox(height: 12),
+        TextFormField(controller: _location, enabled: !_busy, maxLength: 80,
+          decoration: const InputDecoration(labelText: 'Preferred location')),
+        DropdownButtonFormField<int>(
+          initialValue: choices.any((row) => recordId(row['id']) == _intention) ? _intention : null,
+          decoration: const InputDecoration(labelText: 'Preferred dating intention'),
+          items: [
+            const DropdownMenuItem<int>(value: null, child: Text('Any compatible intention')),
+            for (final row in choices) DropdownMenuItem(value: recordId(row['id'])!, child: Text(row['name'] as String? ?? 'Intention')),
+          ],
+          onChanged: _busy ? null : (value) => setState(() => _intention = value),
+        ),
+        const SizedBox(height: 16),
+        Text('Preferred interests (${_interests.length}/30)', style: Theme.of(context).textTheme.titleMedium),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final row in items(interests['items']))
+            if (recordId(row['id']) case final int id)
+              FilterChip(label: Text(row['name'] as String? ?? 'Interest'),
+                selected: _interests.contains(id),
+                onSelected: _busy ? null : (selected) => setState(() {
+                  if (!selected) {
+                    _interests.remove(id);
+                  } else if (_interests.length < 30) {
+                    _interests.add(id);
+                  }
+                })),
+        ]),
+        const SizedBox(height: 16),
+        BrandButton(_busy ? 'Saving…' : 'Save preferences', onPressed: _busy ? null : _save),
+      ],
+    ));
   }
 }
