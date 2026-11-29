@@ -52,7 +52,9 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
 
   Future<void> _loadMore() async {
     if (_cancel != null) return;
-    final first = ref.read(homeDataProvider((widget.path, null))).value;
+    final firstState = ref.read(homeDataProvider((widget.path, null)));
+    if (firstState.isLoading || firstState.hasError) return;
+    final first = firstState.value;
     final cursor = _pagingStarted ? _next : first?['next_cursor'] as String?;
     if (cursor == null) return;
     final cancel = CancelToken();
@@ -110,7 +112,7 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
   Widget build(BuildContext context) {
     final provider = homeDataProvider((widget.path, null));
     ref.listen(provider, (previous, next) {
-      if (next.hasValue && !identical(previous?.value, next.value)) {
+      if (next.isLoading || next.hasError || (next.hasValue && !identical(previous?.value, next.value))) {
         _cancel?.cancel();
         _cancel = null;
         _more.clear();
@@ -127,7 +129,7 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
         : ref.watch(homeDataProvider(('feed', null))).value;
     final limits = limitPage?['limits'] as Json?;
     final rows = <int, Json>{};
-    for (final post in [...items(page?['items']), ..._more]) {
+    for (final post in [...items(page?['items']), if (page != null) ..._more]) {
       final id = recordId(post['id']);
       if (id != null && (!_changes.containsKey(id) || _changes[id] != null)) {
         rows[id] = _changes[id] ?? post;
@@ -204,7 +206,7 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
               );
             }
             if (state.isLoading && posts.isEmpty) return const BrandSkeleton();
-            if (state.hasError && posts.isEmpty) {
+            if (state.hasError) {
               return BrandState(
                 'Couldn’t load gists',
                 socialError(state.error!),
