@@ -259,10 +259,10 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Icon(Icons.favorite_border_rounded, size: 40, color: Brand.actionInk),
-                        Text('Gist first. Sparks follow.', style: Theme.of(context).textTheme.headlineSmall),
-                        const Text('Connect before you match. Dating participation is your choice.'),
+                        Text('Ready to find your spark?', style: Theme.of(context).textTheme.headlineSmall),
+                        const Text('Meet new people, build meaningful connections and discover something more. You choose when to start dating.'),
                         const SizedBox(height: 12),
-                        BrandChip(participation == 'active' ? 'Opted in' : participation == 'paused' ? 'Paused' : 'Not opted in'),
+                        BrandChip(participation == 'active' ? 'Dating active' : participation == 'paused' ? 'Paused' : 'Not dating yet'),
                         const SizedBox(height: 12),
                         Text(data['discovery_available'] == true
                             ? 'Dating discovery is available on the server. Mobile browsing is not ready yet.'
@@ -271,7 +271,7 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                     )),
                     const SizedBox(height: 12),
                     if (!optedIn)
-                      BrandButton('Opt in to dating', onPressed: _busy ? null : () => _change('participation', {'opted_in': true}))
+                      BrandButton('Start Dating', onPressed: _busy ? null : () => _change('participation', {'opted_in': true}))
                     else ...[
                       BrandButton(data['profile_complete'] == true ? 'Edit dating profile' : 'Set up dating profile',
                         onPressed: _busy ? null : () async {
@@ -281,10 +281,17 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                       BrandButton('Dating preferences', secondary: true,
                         onPressed: _busy ? null : () => Navigator.push(context,
                           MaterialPageRoute<void>(builder: (_) => const _DatingPreferencesEditor()))),
-                      BrandButton(participation == 'paused' ? 'Resume dating' : 'Pause dating',
+                      BrandButton(participation == 'paused' ? 'Resume Dating' : 'Take a Break',
                         secondary: true, onPressed: _busy ? null : () => _change('pause', {'paused': participation != 'paused'})),
-                      BrandButton('Opt out of dating', secondary: true,
-                        onPressed: _busy ? null : () => _change('participation', {'opted_in': false})),
+                      BrandButton('Leave Dating', secondary: true,
+                        onPressed: _busy ? null : () async {
+                          final confirmed = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
+                            title: const Text('Leave Dating?'),
+                            content: const Text('Your dating profile will be hidden. You can still use the social features and return to dating later.'),
+                            actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Stay')), TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Leave Dating'))],
+                          ));
+                          if (mounted && confirmed == true) await _change('participation', {'opted_in': false});
+                        }),
                     ],
                   ],
                 );
@@ -373,9 +380,10 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                     validator: (value) => (value ?? '').trim().isEmpty ? 'Enter a short biography.' : null),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<int>(
+                    isExpanded: true,
                     initialValue: choices.any((row) => recordId(row['id']) == _intention) ? _intention : null,
                     decoration: const InputDecoration(labelText: 'Dating intention'),
-                    items: [for (final row in choices) DropdownMenuItem(value: recordId(row['id'])!, child: Text(row['name'] as String? ?? 'Intention'))],
+                    items: [for (final row in choices) DropdownMenuItem(value: recordId(row['id'])!, child: Text(row['name'] as String? ?? 'Intention', maxLines: 1, overflow: TextOverflow.ellipsis))],
                     onChanged: _busy ? null : (value) => setState(() => _intention = value),
                     validator: (value) => value == null ? 'Choose your intention.' : null,
                   ),
@@ -491,24 +499,23 @@ class _DatingPreferencesEditorState extends ConsumerState<_DatingPreferencesEdit
       children: [
         const Text('Tell us what you are looking for. These preferences are optional and separate from your public profile.'),
         const SizedBox(height: 16),
-        Row(children: [
-          Expanded(child: TextFormField(controller: _min, enabled: !_busy,
+        TextFormField(controller: _min, enabled: !_busy,
             keyboardType: TextInputType.number, validator: _ageError,
-            decoration: const InputDecoration(labelText: 'Minimum age'))),
-          const SizedBox(width: 12),
-          Expanded(child: TextFormField(controller: _max, enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'Minimum age')),
+        const SizedBox(height: 12),
+        TextFormField(controller: _max, enabled: !_busy,
             keyboardType: TextInputType.number, validator: _ageError,
-            decoration: const InputDecoration(labelText: 'Maximum age'))),
-        ]),
+            decoration: const InputDecoration(labelText: 'Maximum age')),
         const SizedBox(height: 12),
         TextFormField(controller: _location, enabled: !_busy, maxLength: 80,
           decoration: const InputDecoration(labelText: 'Preferred location')),
         DropdownButtonFormField<int>(
+                    isExpanded: true,
           initialValue: choices.any((row) => recordId(row['id']) == _intention) ? _intention : null,
           decoration: const InputDecoration(labelText: 'Preferred dating intention'),
           items: [
             const DropdownMenuItem<int>(value: null, child: Text('Any compatible intention')),
-            for (final row in choices) DropdownMenuItem(value: recordId(row['id'])!, child: Text(row['name'] as String? ?? 'Intention')),
+            for (final row in choices) DropdownMenuItem(value: recordId(row['id'])!, child: Text(row['name'] as String? ?? 'Intention', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: _busy ? null : (value) => setState(() => _intention = value),
         ),
