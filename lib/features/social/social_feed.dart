@@ -11,6 +11,7 @@ import 'social_api.dart';
 final homeDataProvider = FutureProvider.autoDispose
     .family<Json, (String, String?)>((ref, request) {
       ref.watch(sessionProvider);
+      ref.watch(relationshipRevision);
       final cancel = CancelToken();
       ref.onDispose(cancel.cancel);
       return ref
@@ -120,7 +121,7 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
       }
     });
     final state = ref.watch(provider);
-    final page = state.value;
+    final page = state.isLoading || state.hasError ? null : state.value;
     final limitPage = _home
         ? page
         : ref.watch(homeDataProvider(('feed', null))).value;
