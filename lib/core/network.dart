@@ -106,6 +106,8 @@ class ApiClient {
             409 => 'This action conflicts with the current state. Refresh and try again.',
             422 => 'Check the submitted information and try again.',
             429 => 'Please wait before trying again.',
+            500 || 502 || 503 || 504 => 'GistKora is having a server problem. Please try again shortly.',
+            413 => 'The upload is too large. Choose a smaller file.',
             _ => 'Could not reach GistKora. Please try again.',
           },
           status: status,
