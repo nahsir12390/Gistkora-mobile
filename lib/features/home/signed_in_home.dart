@@ -742,8 +742,37 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
         method: action == 'accept' ? 'POST' : 'PUT',
       );
       if (!mounted) return;
+      ref.read(networkRevision.notifier).changed();
       ref.invalidate(homeDataProvider((_path, _cursor)));
       socialMessage(context, action == 'accept' ? 'Connection accepted.' : 'Connection request sent.');
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _safety(Json row, String action) async {
+    final peer = recordId(row['peer_user_id']);
+    if (_busy || peer == null) return;
+    setState(() => _busy = true);
+    try {
+      if (action == 'report') {
+        final reason = await reportReason(context);
+        if (!mounted || reason == null) return;
+        await ref.read(authRepositoryProvider).accountData('me/reports',
+          method: 'POST', body: {'reason': reason, 'target_user_id': peer});
+        if (mounted) socialMessage(context, 'Report submitted.');
+      } else {
+        if (!await confirmAction(context, 'Block this person? Your match and social connection will end.') || !mounted) return;
+        await ref.read(authRepositoryProvider).accountData('users/$peer/block', method: 'PUT');
+        if (!mounted) return;
+        ref.read(relationshipRevision.notifier).changed();
+        setState(() => _cursor = null);
+        ref.invalidate(homeDataProvider((_path, null)));
+        ref.invalidate(homeDataProvider(('dating/discover', null)));
+        socialMessage(context, 'Account blocked.');
+      }
     } catch (error) {
       if (mounted) socialMessage(context, socialError(error));
     } finally {
@@ -815,7 +844,13 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
               subtitle: Text(row['state']?.toString() ?? 'Nigeria'),
               trailing: TextButton(onPressed: _busy ? null : () => _remove(row),
                 child: Text(widget.matches ? 'Unmatch' : 'Withdraw')),
-            ), if (widget.matches) _connectionAction(row)])),
+            ), if (widget.matches) ...[
+              _connectionAction(row),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                TextButton(onPressed: _busy ? null : () => _safety(row, 'report'), child: const Text('Report')),
+                TextButton(onPressed: _busy ? null : () => _safety(row, 'block'), child: const Text('Block')),
+              ]),
+            ]])),
             const SizedBox(height: 10),
           ],
           if (data['next_cursor'] case final String next)
