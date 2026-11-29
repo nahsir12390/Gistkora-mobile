@@ -299,6 +299,14 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                       BrandButton('Discover people', onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const _DatingDiscoveryPage()))),
                       const SizedBox(height: 12),
                     ],
+                    if (participation == 'active' && data['eligible_for_future_discovery'] == true && data['discovery_available'] == true) ...[
+                      Row(children: [
+                        Expanded(child: BrandButton('My likes', secondary: true, onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const _DatingActivityPage(matches: false))))),
+                        const SizedBox(width: 10),
+                        Expanded(child: BrandButton('Matches', secondary: true, onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const _DatingActivityPage(matches: true))))),
+                      ]),
+                      const SizedBox(height: 12),
+                    ],
                     if (!optedIn)
                       BrandButton('Start Dating', onPressed: _busy ? null : () => _change('participation', {'opted_in': true}))
                     else ...[
@@ -694,6 +702,80 @@ class _DatingDiscoveryPageState extends ConsumerState<_DatingDiscoveryPage> {
               BrandButton('More people', secondary: true, onPressed: _busy ? null : () => setState(() => _cursor = next)),
           ]);
         },
+      ),
+    );
+  }
+}
+
+
+class _DatingActivityPage extends ConsumerStatefulWidget {
+  const _DatingActivityPage({required this.matches});
+  final bool matches;
+
+  @override
+  ConsumerState<_DatingActivityPage> createState() => _DatingActivityPageState();
+}
+
+class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
+  String? _cursor;
+  bool _busy = false;
+  String get _path => widget.matches ? 'me/dating/matches' : 'me/dating/likes';
+
+  Future<void> _remove(Json row) async {
+    final id = recordId(row[widget.matches ? 'id' : 'candidate_id']);
+    if (_busy || id == null) return;
+    setState(() => _busy = true);
+    try {
+      final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: Text(widget.matches ? 'End this match?' : 'Withdraw this like?'),
+        content: Text(widget.matches ? 'Your existing social connection will not be removed.' : 'This person will no longer have your active like.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Confirm')),
+        ],
+      ));
+      if (!mounted || confirmed != true) return;
+      await ref.read(authRepositoryProvider).accountData(
+        widget.matches ? 'me/dating/matches/$id' : 'dating/interactions/$id', method: 'DELETE',
+      );
+      if (!mounted) return;
+      setState(() => _cursor = null);
+      ref.invalidate(homeDataProvider((_path, null)));
+      ref.invalidate(homeDataProvider(('dating/discover', null)));
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = homeDataProvider((_path, _cursor));
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.matches ? 'Your matches' : 'Your likes')),
+      body: ref.watch(provider).when(
+        skipLoadingOnRefresh: false,
+        skipLoadingOnReload: false,
+        loading: () => const BrandSkeleton(),
+        error: (error, _) => BrandState('Unable to load', socialError(error),
+          action: BrandButton('Retry', onPressed: () => ref.invalidate(provider))),
+        data: (data) => ListView(padding: const EdgeInsets.all(16), children: [
+          if (items(data['items']).isEmpty)
+            BrandState(widget.matches ? 'No matches yet' : 'No active likes', 'Discover new people to find your spark.'),
+          for (final row in items(data['items'])) ...[
+            BrandCard(child: ListTile(
+              leading: const Icon(Icons.favorite_border, color: Brand.actionInk),
+              title: Text(widget.matches ? 'Dating match' : 'Sent like'),
+              subtitle: Text('Dating profile #${row['candidate_id']}'),
+              trailing: TextButton(onPressed: _busy ? null : () => _remove(row),
+                child: Text(widget.matches ? 'Unmatch' : 'Withdraw')),
+            )),
+            const SizedBox(height: 10),
+          ],
+          if (data['next_cursor'] case final String next)
+            BrandButton('More', secondary: true, onPressed: _busy ? null : () => setState(() => _cursor = next)),
+        ]),
       ),
     );
   }
