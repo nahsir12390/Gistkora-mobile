@@ -207,11 +207,33 @@ class _CommunityListState extends ConsumerState<_CommunityList> {
   }
 }
 
-class _DatingLanding extends ConsumerWidget {
+class _DatingLanding extends ConsumerStatefulWidget {
   const _DatingLanding();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_DatingLanding> createState() => _DatingLandingState();
+}
+
+class _DatingLandingState extends ConsumerState<_DatingLanding> {
+  bool _busy = false;
+
+  Future<void> _change(String endpoint, Json body) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(authRepositoryProvider).accountData(
+        'me/dating/$endpoint', method: 'PUT', body: body,
+      );
+      if (mounted) ref.invalidate(socialData('me/dating/status'));
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
     final allowed = !session.isLoading && !session.hasError &&
         session.value?.capabilities['dating_participation'] == true;
@@ -221,31 +243,149 @@ class _DatingLanding extends ConsumerWidget {
       body: !allowed
           ? const BrandState('Dating eligibility', 'Dating is available to eligible adults.')
           : ref.watch(provider).when(
+              skipLoadingOnRefresh: false,
               loading: () => const BrandSkeleton(),
               error: (error, _) => BrandState(
                 'Dating unavailable', socialError(error),
                 action: BrandButton('Retry', onPressed: () => ref.invalidate(provider)),
               ),
-              data: (data) => ListView(
+              data: (data) {
+                final participation = data['participation'];
+                final optedIn = participation == 'active' || participation == 'paused';
+                return ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    BrandCard(child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.favorite_border_rounded, size: 40, color: Brand.actionInk),
+                        Text('Gist first. Sparks follow.', style: Theme.of(context).textTheme.headlineSmall),
+                        const Text('Connect before you match. Dating participation is your choice.'),
+                        const SizedBox(height: 12),
+                        BrandChip(participation == 'active' ? 'Opted in' : participation == 'paused' ? 'Paused' : 'Not opted in'),
+                        const SizedBox(height: 12),
+                        Text(data['discovery_available'] == true
+                            ? 'Dating discovery is available on the server. Mobile browsing is not ready yet.'
+                            : 'Dating discovery is not available yet.'),
+                      ],
+                    )),
+                    const SizedBox(height: 12),
+                    if (!optedIn)
+                      BrandButton('Opt in to dating', onPressed: _busy ? null : () => _change('participation', {'opted_in': true}))
+                    else ...[
+                      BrandButton(data['profile_complete'] == true ? 'Edit dating profile' : 'Set up dating profile',
+                        onPressed: _busy ? null : () async {
+                          await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const _DatingProfileEditor()));
+                          if (mounted) ref.invalidate(provider);
+                        }),
+                      BrandButton(participation == 'paused' ? 'Resume dating' : 'Pause dating',
+                        secondary: true, onPressed: _busy ? null : () => _change('pause', {'paused': participation != 'paused'})),
+                      BrandButton('Opt out of dating', secondary: true,
+                        onPressed: _busy ? null : () => _change('participation', {'opted_in': false})),
+                    ],
+                  ],
+                );
+              },
+            ),
+    );
+  }
+}
+
+final _datingIntentions = FutureProvider.autoDispose<Json>((ref) {
+  ref.watch(sessionProvider);
+  return ref.watch(authRepositoryProvider).accountData('me/dating/intentions', list: true);
+}, retry: (_, _) => null);
+
+class _DatingProfileEditor extends ConsumerStatefulWidget {
+  const _DatingProfileEditor();
+
+  @override
+  ConsumerState<_DatingProfileEditor> createState() => _DatingProfileEditorState();
+}
+
+class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
+  final _bio = TextEditingController();
+  final _form = GlobalKey<FormState>();
+  int? _intention;
+  bool _visible = false, _initialized = false, _busy = false;
+
+  @override
+  void dispose() {
+    _bio.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy || !_form.currentState!.validate() || _intention == null) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(authRepositoryProvider).accountData('me/dating/profile',
+        method: 'PATCH', body: {
+          'biography': _bio.text.trim(),
+          'dating_intention_id': _intention,
+          'visibility': _visible ? 'discoverable' : 'hidden',
+        });
+      if (!mounted) return;
+      ref.invalidate(socialData('me/dating/profile'));
+      ref.invalidate(socialData('me/dating/status'));
+      Navigator.pop(context);
+    } catch (error) {
+      if (mounted) socialMessage(context, socialError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = ref.watch(socialData('me/dating/profile'));
+    final intentions = ref.watch(_datingIntentions);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Dating profile')),
+      body: profile.when(
+        loading: () => const BrandSkeleton(),
+        error: (error, _) => BrandState('Profile unavailable', socialError(error),
+          action: BrandButton('Retry', onPressed: () => ref.invalidate(socialData('me/dating/profile')))),
+        data: (data) {
+          if (!_initialized) {
+            _initialized = true;
+            _bio.text = data['biography'] as String? ?? '';
+            _intention = recordId(data['dating_intention_id']);
+            _visible = data['visibility'] == 'discoverable';
+          }
+          return intentions.when(
+            loading: () => const BrandSkeleton(),
+            error: (error, _) => BrandState('Intentions unavailable', socialError(error),
+              action: BrandButton('Retry', onPressed: () => ref.invalidate(_datingIntentions))),
+            data: (catalog) {
+              final choices = items(catalog['items']).where((row) => recordId(row['id']) != null).toList();
+              return Form(key: _form, child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  BrandCard(child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(Icons.favorite_border_rounded, size: 40, color: Brand.actionInk),
-                      Text('Gist first. Sparks follow.', style: Theme.of(context).textTheme.headlineSmall),
-                      const Text('Connect before you match. Dating participation is your choice.'),
-                      const SizedBox(height: 12),
-                      BrandChip(data['participation'] == 'opted_in' ? 'Opted in' : data['participation'] == 'paused' ? 'Paused' : 'Not opted in'),
-                      const SizedBox(height: 12),
-                      Text(data['discovery_available'] == true
-                          ? 'Your dating discovery is available on the server. The mobile browsing experience is not ready yet.'
-                          : 'Dating discovery is not available yet. Your dating profile remains separate from your social profile.'),
-                    ],
-                  )),
+                  const Text('Your dating profile is separate from your social profile.'),
+                  const SizedBox(height: 16),
+                  TextFormField(controller: _bio, maxLength: 500, maxLines: 4,
+                    enabled: !_busy,
+                    decoration: const InputDecoration(labelText: 'About me'),
+                    validator: (value) => (value ?? '').trim().isEmpty ? 'Enter a short biography.' : null),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    initialValue: choices.any((row) => recordId(row['id']) == _intention) ? _intention : null,
+                    decoration: const InputDecoration(labelText: 'Dating intention'),
+                    items: [for (final row in choices) DropdownMenuItem(value: recordId(row['id'])!, child: Text(row['name'] as String? ?? 'Intention'))],
+                    onChanged: _busy ? null : (value) => setState(() => _intention = value),
+                    validator: (value) => value == null ? 'Choose your intention.' : null,
+                  ),
+                  SwitchListTile(title: const Text('Discoverable in dating'),
+                    subtitle: const Text('Allow eligible people to discover your dating profile when discovery is enabled.'),
+                    value: _visible, onChanged: _busy ? null : (value) => setState(() => _visible = value)),
+                  BrandButton(_busy ? 'Saving…' : 'Save dating profile', onPressed: _busy ? null : _save),
                 ],
-              ),
-            ),
+              ));
+            },
+          );
+        },
+      ),
     );
   }
 }
