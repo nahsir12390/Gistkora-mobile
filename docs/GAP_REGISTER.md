@@ -4,60 +4,69 @@ Baseline: backend 5f9f8fa (157 tests, 2544 assertions); mobile 92f266b (32 passe
 
 Status: Open = unresolved; Partial = changes made, acceptance outstanding; Decision = product policy needed; Planned = feature integration outstanding; Closed = prior audit resolved.
 
-| ID | Gap | Status |
-|---|---|---|
-| GK-001 | Match termination targets correct match | Open |
-| GK-002 | Unmatch after eligibility changes | Open |
-| GK-003 | Reconnection chat history | Decision |
-| GK-004 | Eligibility normalization | Closed |
-| GK-005 | Private profile access for connections | Decision |
-| GK-006 | Connection request authorization | Open |
-| GK-007 | Independent post/profile visibility explanation | Open |
-| GK-008 | Google JWKS rotation | Open |
-| GK-009 | Device session management | Open |
-| GK-010 | Gist Trail author identity | Decision |
-| GK-011 | Like count visibility semantics | Decision |
-| GK-012 | Media cleanup recovery | Open |
-| GK-013 | Community owner blocking | Decision |
-| GK-014 | Community ownership continuity | Decision |
-| GK-015 | Push provider calls under DB lock | Open |
-| GK-016 | Notification dispatch recovery | Open |
-| GK-017 | Historical moderation evidence | Open |
-| GK-018 | Suspension expiry monitoring | Open |
-| GK-019 | Specialist safety workflow | Open |
-| GK-020 | Admin role scalability | Open |
-| GK-021 | Audit log protection | Open |
-| GK-022 | Critical report prioritization | Open |
-| GK-023 | Image decoding memory limits | Open |
-| GK-024 | Dating recommendation quality | Partial |
-| GK-025 | Background service monitoring | Open |
-| GK-026 | Dating navigation and discovery | Partial |
-| GK-027 | Community journey | Planned |
-| GK-028 | Profile partial save | Partial |
-| GK-029 | Relationship capabilities | Partial |
-| GK-030 | Disconnect confirmation | Partial |
-| GK-031 | Account-specific draft recovery | Partial |
-| GK-032 | Duplicate gist prevention | Partial |
-| GK-033 | Individual image editing | Open |
-| GK-034 | Refresh error visibility | Partial |
-| GK-035 | Field validation feedback | Partial |
-| GK-036 | Session expiration | Partial |
-| GK-037 | Account isolation | Partial |
-| GK-038 | Offline logout | Partial |
-| GK-039 | Protected media expansion | Planned |
-| GK-040 | Accessible age policy | Open |
-| GK-041 | Restricted account safety controls | Open |
-| GK-042 | Session bootstrap efficiency | Open |
-| GK-043 | Discovery context | Open |
-| GK-044 | Relationship state synchronization | Partial |
-| GK-045 | Discovery list scalability | Open |
-| GK-046 | Accessibility | Open |
-| GK-047 | Dark mode | Open |
-| GK-048 | Motion and transitions | Partial |
-| GK-049 | Android production signing | Open |
-| GK-050 | iOS OAuth configuration | Open |
-| GK-051 | End-to-end integration tests | Open |
-| GK-052 | Network counts and request access | Partial |
-| GK-053 | Stale open gist details after privacy changes | Open |
+| ID | Gap | Current status | Evidence or remaining work |
+|---|---|---|---|
+| GK-001 | Match termination targets correct match | Verified | Pair-locked owned match termination covered by DatingMatchingTest. |
+| GK-002 | Unmatch after eligibility changes | Verified in automation | Owned match management and unmatch after eligibility changes covered by DatingMatchingTest and Flutter widgets. |
+| GK-003 | Reconnection chat history | Decision | ConversationAccess still needs an approved reconnection-history policy. |
+| GK-004 | Eligibility normalization | Verified | EligibilityPolicy normalizes legacy ineligible to rejected. |
+| GK-005 | Private profile access for connections | Decision | Accepted connections do not independently unlock a private profile. |
+| GK-006 | Connection request authorization | Partial | SocialGraph checks consent, adult eligibility, blocking and cooldown. Private-target request context policy remains open. |
+| GK-007 | Independent post/profile visibility explanation | Partial | Both visibility controls are labeled. Their independence needs clearer explanation. |
+| GK-008 | Google JWKS rotation | Verified | GoogleAuthenticationTest covers one bounded refresh for an unknown cached signing key. |
+| GK-009 | Device session management | Open | Current-token logout exists, per-device session management is missing. |
+| GK-010 | Gist Trail author identity | Decision | ReadFeed applies author visibility. Private-author presentation needs approval. |
+| GK-011 | Like count visibility semantics | Decision | Blocked-user like-count semantics need a policy. |
+| GK-012 | Media cleanup recovery | Partial | FeedImages attempts cleanup. Durable reconciliation remains open. |
+| GK-013 | Community owner blocking | Decision | CommunityAccess excludes blocked owner pairs. Member continuity needs a policy. |
+| GK-014 | Community ownership continuity | Decision | Ownership succession and continuity need product rules. |
+| GK-015 | Push provider calls under DB lock | Open | DeliverPush still calls the provider inside a device row lock. |
+| GK-016 | Notification dispatch recovery | Partial | NotificationInbox queues after commit. Failed dispatch recovery remains open. |
+| GK-017 | Historical moderation evidence | Partial | Evidence reads are authorized and audited. Historical content retention needs a policy. |
+| GK-018 | Suspension expiry monitoring | Partial | Suspension expiry is scheduled. Heartbeat and overdue alerts remain unverified. |
+| GK-019 | Specialist safety workflow | Partial | Specialist flag and critical priority exist. Assignment and deadlines remain open. |
+| GK-020 | Admin role scalability | Open | Admin management exists. Delegation and granular roles remain open. |
+| GK-021 | Audit log protection | Partial | AdminAudit records actions. Export access, retention and tamper protection remain unverified. |
+| GK-022 | Critical report prioritization | Partial | Case priorities exist. Automatic triage and response targets remain open. |
+| GK-023 | Image decoding memory limits | Partial | File and dimension limits exist. Decoder memory stress coverage remains open. |
+| GK-024 | Dating recommendation quality | Partial | Reciprocal filtering and deterministic ranking exist. Scale and recommendation quality remain unverified. |
+| GK-025 | Background service monitoring | Open | Worker and scheduler health monitoring remain unverified. |
+| GK-026 | Dating navigation and discovery | Partial | Dating navigation, discovery and mutual matches verified on the Galaxy. Remaining physical checks are listed under GK-056. |
+| GK-027 | Community journey | Planned | Community list exists. Full mobile membership, posting and live journey remain future work. |
+| GK-028 | Profile partial save | Partial | Profile editor reports which stages saved. Retry regression remains open. |
+| GK-029 | Relationship capabilities | Partial | Relationship capabilities and match actions exist. Context policy and broader acceptance remain open. |
+| GK-030 | Disconnect confirmation | Implemented, unverified | Disconnect confirmations exist in profile and network lists. Cross-screen acceptance pending. |
+| GK-031 | Account-specific draft recovery | Partial | Text drafts are account-scoped. Image and restart recovery incomplete. |
+| GK-032 | Duplicate gist prevention | Partial | Author-scoped gist retries tested. Client submission key does not survive restart. |
+| GK-033 | Individual image editing | Implemented, unverified | Individual photo removal exists. Combined retain/replace and failure recovery need coverage. |
+| GK-034 | Refresh error visibility | Partial | Feed retry is tested. Refresh can discard appended pages before success. |
+| GK-035 | Field validation feedback | Partial | Forms provide errors. Consistent field-level feedback remains unverified. |
+| GK-036 | Session expiration | Verified | Auth flow tests cover centralized current-session 401 handling. |
+| GK-037 | Account isolation | Verified for covered paths | Auth and social tests cover old responses, late logout and protected media scope disposal. Draft switching needs broader coverage. |
+| GK-038 | Offline logout | Partial | Offline logout clears local credentials. Server revocation needs connectivity. |
+| GK-039 | Protected media expansion | Partial | Protected profile, gist and dating images exist. Broader media remains planned. |
+| GK-040 | Accessible age policy | Partial | Policy version is displayed. Full accessible policy navigation remains open. |
+| GK-041 | Restricted account safety controls | Partial | Restricted users can access notices and match termination. Appeals and recovery acceptance pending. |
+| GK-042 | Session bootstrap efficiency | Open | Session bootstrap latency and call count remain unmeasured. |
+| GK-043 | Discovery context | Partial | Cards show age, state, intention and consented biography. Compatibility context remains limited. |
+| GK-044 | Relationship state synchronization | Partial | Local graph and dating invalidation, resume and explicit refresh exist. Remote changes require a refresh. |
+| GK-045 | Discovery list scalability | Partial | Social discovery appends cursor pages. Dating uses page replacement. Large lists unverified. |
+| GK-046 | Accessibility | Partial | Navigation semantics and compact layouts tested. TalkBack, large text and contrast device review pending. |
+| GK-047 | Dark mode | Open | Flutter uses one light theme. |
+| GK-048 | Motion and transitions | Partial | Standard route and match transitions exist. Reduced motion remains open. |
+| GK-049 | Android production signing | Open | Android release configuration still references debug signing. |
+| GK-050 | iOS OAuth configuration | Open | iOS OAuth callback configuration and device verification pending. |
+| GK-051 | End-to-end integration tests | Open | Backend and mocked Flutter suites cover key flows. Two Google accounts completed sign-in, dating setup, discovery, pass, one-way like and mutual match on the Galaxy. Remaining journey checks are tracked below. |
+| GK-052 | Network counts and request access | Partial | Network summary and request shortcuts exist. Badge lifecycle acceptance pending. |
+| GK-053 | Stale open gist details after privacy changes | Partial | Gist Trail rechecks on local relationship changes. Remote privacy changes need a fresh read. |
 
 Next batch: GK-053, GK-033, GK-031; add dedicated network summary coverage. Prioritize privacy over cosmetic work. No production feature flag activation or main merge without approval. Each closure requires relevant regression coverage and device acceptance where applicable. Policy decisions must be explicitly approved.
+
+## Newly tracked dating gaps
+
+| ID | Status | Evidence or remaining work |
+|---|---|---|
+| GK-054 | Implemented, device acceptance pending | Likes and matches have context-authorized dating photo URLs. DatingMatchingTest checks loss of access after pause and unmatch. The Galaxy verified a match photo and its removal after pause. The Likes photo remains automation-verified. |
+| GK-055 | Partial | Dating refreshes on resume and local relationship updates. A remote change during continuous foreground viewing becomes visible on the next refresh. |
+| GK-056 | Open | The Galaxy run verified two logins and a mutual match. Unmatch, post-match reporting and refresh-based photo revocation verified. Fresh request, acceptance, block and the outgoing-like photo screen need a disposable pair for physical checks. |
+| GK-057 | Open | The Home feed composer row overflowed at 1.4x text in a 450 logical-pixel widget test. Dating-specific tests and the live match card are tracked separately. |

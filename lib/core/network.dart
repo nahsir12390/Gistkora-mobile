@@ -98,27 +98,41 @@ class ApiClient {
         final payload = error.response?.data;
         final details = payload is Map ? payload['error'] : null;
         final code = details is Map ? details['code'] : null;
-        final fields = details is Map ? details['fields'] ?? details['errors'] : null;
-        final validation = fields is Map ? fields.values.expand((value) => value is List ? value : [value]).whereType<String>().join('\n') : '';
-        final retrySeconds = int.tryParse(error.response?.headers.value('retry-after') ?? '');
+        final fields = details is Map
+            ? details['fields'] ?? details['errors']
+            : null;
+        final validation = fields is Map
+            ? fields.values
+                  .expand((value) => value is List ? value : [value])
+                  .whereType<String>()
+                  .join('\n')
+            : '';
+        final retrySeconds = int.tryParse(
+          error.response?.headers.value('retry-after') ?? '',
+        );
         final wait = retrySeconds == null || retrySeconds <= 0
             ? 'a little while'
             : retrySeconds >= 3600
-                ? '${(retrySeconds / 3600).ceil()} hour(s)'
-                : retrySeconds >= 60
-                    ? '${(retrySeconds / 60).ceil()} minute(s)'
-                    : '$retrySeconds seconds';
+            ? '${(retrySeconds / 3600).ceil()} hour(s)'
+            : retrySeconds >= 60
+            ? '${(retrySeconds / 60).ceil()} minute(s)'
+            : '$retrySeconds seconds';
         throw ApiFailure(
           switch (status) {
             401 => 'Your session has expired.',
             403 => 'This action is unavailable for your account.',
             404 => 'This content is unavailable.',
             409 => 'This action conflicts with the current state. Refresh and try again.',
-            422 => validation.isNotEmpty ? validation : 'Check the submitted information and try again.',
-            429 => code == 'connection_request_cooldown'
-                ? 'You can send another connection request to this person in $wait.'
-                : 'Too many requests. Try again in $wait.',
-            500 || 502 || 503 || 504 => 'GistKora is having a server problem. Please try again shortly.',
+            422 =>
+              validation.isNotEmpty
+                  ? validation
+                  : 'Check the submitted information and try again.',
+            429 =>
+              code == 'connection_request_cooldown'
+                  ? 'You can send another connection request to this person in $wait.'
+                  : 'Too many requests. Try again in $wait.',
+            500 || 502 || 503 || 504 =>
+              'GistKora is having a server problem. Please try again shortly.',
             413 => 'The upload is too large. Choose a smaller file.',
             _ => 'Could not reach GistKora. Please try again.',
           },
@@ -135,7 +149,7 @@ class ApiClient {
     CancelToken cancel,
   ) async {
     final allowed = RegExp(
-      r'^/api/v1/(me/profile/photo|profiles/[A-Za-z0-9_]{3,24}/photo|posts/[0-9]+/media/[0-9]+)$',
+      r'^/api/v1/(me/profile/photo|me/dating/photo|me/dating/(?:likes|matches)/[0-9]+/photo|dating/discover/[0-9]+/photo|profiles/[A-Za-z0-9_]{3,24}/photo|posts/[0-9]+/media/[0-9]+)$',
     );
     if (!allowed.hasMatch(path)) {
       throw const ApiFailure('Invalid image location.');

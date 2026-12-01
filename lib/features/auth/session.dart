@@ -98,13 +98,14 @@ final googleIdentityProvider = Provider<GoogleIdentityProvider>(
   (ref) => NativeGoogleIdentity(),
 );
 final storageProvider = Provider((ref) => const FlutterSecureStorage());
-final Provider<AuthRepository> authRepositoryProvider = Provider<AuthRepository>(
-  (ref) => AuthRepository(
-    ref.watch(apiProvider),
-    ref.watch(storageProvider),
-    onUnauthorized: () => ref.invalidate(sessionProvider),
-  ),
-);
+final Provider<AuthRepository> authRepositoryProvider =
+    Provider<AuthRepository>(
+      (ref) => AuthRepository(
+        ref.watch(apiProvider),
+        ref.watch(storageProvider),
+        onUnauthorized: () => ref.invalidate(sessionProvider),
+      ),
+    );
 
 class AuthRepository {
   const AuthRepository(this.api, this.storage, {this.onUnauthorized});
@@ -313,19 +314,18 @@ class AuthRepository {
   }
 }
 
-final FutureProvider<AccountSession?> sessionProvider = FutureProvider<AccountSession?>(retry: (_, _) => null, (
-  ref,
-) async {
-  final storage = ref.watch(storageProvider);
-  final token = await storage.read(key: AuthRepository.key);
-  if (token == null || token.isEmpty) return null;
-  try {
-    return await ref.read(authRepositoryProvider).restore(token);
-  } on ApiFailure catch (error) {
-    if (error.status != 401) rethrow;
-    if (await storage.read(key: AuthRepository.key) == token) {
-      await storage.delete(key: AuthRepository.key);
-    }
-    return null;
-  }
-});
+final FutureProvider<AccountSession?> sessionProvider =
+    FutureProvider<AccountSession?>(retry: (_, _) => null, (ref) async {
+      final storage = ref.watch(storageProvider);
+      final token = await storage.read(key: AuthRepository.key);
+      if (token == null || token.isEmpty) return null;
+      try {
+        return await ref.read(authRepositoryProvider).restore(token);
+      } on ApiFailure catch (error) {
+        if (error.status != 401) rethrow;
+        if (await storage.read(key: AuthRepository.key) == token) {
+          await storage.delete(key: AuthRepository.key);
+        }
+        return null;
+      }
+    });

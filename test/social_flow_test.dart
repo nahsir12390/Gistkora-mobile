@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -8,6 +9,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gistkora/core/network.dart';
 import 'package:gistkora/features/auth/session.dart';
+import 'package:gistkora/features/home/signed_in_home.dart'
+    show DatingMatchManagement, SignedInHome, datingPhotoPickerProvider;
 import 'package:gistkora/features/social/gist_composer.dart';
 import 'package:gistkora/features/social/profiles.dart';
 import 'package:gistkora/features/social/social_api.dart';
@@ -37,9 +40,13 @@ class _MediaRepository extends _Repository {
   _MediaRepository(this.owner) : super((_, _, _, _) => {});
   final int owner;
 
+  int reads = 0;
+
   @override
-  Future<Uint8List> accountImage(String path, CancelToken cancel) async =>
-      Uint8List.fromList([owner]);
+  Future<Uint8List> accountImage(String path, CancelToken cancel) async {
+    reads++;
+    return Uint8List.fromList([owner]);
+  }
 }
 
 Future<void> _launch(WidgetTester tester, _Repository repo, Widget page) async {
@@ -56,6 +63,230 @@ Future<void> _launch(WidgetTester tester, _Repository repo, Widget page) async {
 }
 
 void main() {
+  testWidgets('match management can end a match without exposing a peer', (
+    tester,
+  ) async {
+    var ended = false;
+    final repo = _Repository((path, method, _, _) {
+      if (path == 'me/dating/matches/42' && method == 'DELETE') {
+        ended = true;
+        return {};
+      }
+      expect(path, 'me/dating/matches/manage');
+      return {
+        'items': ended
+            ? []
+            : [
+                {'id': 42, 'matched_at': '2026-11-29 10:00:00'},
+              ],
+      };
+    });
+    await _launch(tester, repo, const DatingMatchManagement());
+    expect(find.text('Match #42'), findsOneWidget);
+    expect(find.text('Open chat'), findsNothing);
+    expect(find.text('Report'), findsNothing);
+    await tester.tap(find.text('Unmatch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(ended, isTrue);
+    expect(find.text('Match #42'), findsNothing);
+    expect(find.text('No matches yet'), findsOneWidget);
+  });
+
+  for (final mutual in [false, true]) {
+    testWidgets(
+      mutual
+          ? 'mutual like opens matches and connected chat stays disabled'
+          : 'a one-way like opens My likes from the confirmation',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(450, 950));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        var liked = false;
+        final repo = _Repository(
+          (path, method, body, _) => switch (path) {
+            'me/dating/status' => {
+              'participation': 'active',
+              'profile_complete': true,
+              'eligible_for_future_discovery': true,
+              'discovery_available': true,
+              'matching_available': true,
+            },
+            'dating/discover' => {
+              'items': liked
+                  ? []
+                  : [
+                      {'id': 11, 'display_name': 'Ada', 'age': 23},
+                    ],
+            },
+            'dating/interactions/like' => (() {
+              expect(method, 'POST');
+              expect(body, {'candidate_id': 11});
+              liked = true;
+              return {
+                'status': mutual ? 'matched' : 'liked',
+                'match_id': mutual ? 42 : null,
+              };
+            })(),
+            'me/dating/likes' => {
+              'items': [
+                {'candidate_id': 11, 'display_name': 'Ada', 'age': 23},
+              ],
+            },
+            'me/dating/matches' => {
+              'items': [
+                {
+                  'id': 42,
+                  'candidate_id': 11,
+                  'display_name': 'Ada',
+                  'age': 23,
+                  'relationship': {'connection': 'connected'},
+                },
+              ],
+            },
+            _ => {},
+          },
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(repo),
+              sessionProvider.overrideWith(
+                (ref) async => const AccountSession(false, true, 'verified', {
+                  'dating_participation': true,
+                }),
+              ),
+            ],
+            child: const MaterialApp(home: SignedInHome()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Dating'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Discover people'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Like'));
+        await tester.pumpAndSettle();
+        if (!mutual) {
+          expect(find.text('Like saved to My likes.'), findsOneWidget);
+          await tester.tap(find.text('View likes'));
+          await tester.pumpAndSettle();
+          expect(find.text('Your likes'), findsOneWidget);
+          expect(find.text('Ada, 23'), findsOneWidget);
+          return;
+        }
+        expect(find.text("It's a match!"), findsOneWidget);
+        await tester.tap(find.text('View matches'));
+        await tester.pumpAndSettle();
+        expect(find.text('Your matches'), findsOneWidget);
+        final chat = tester.widget<TextButton>(
+          find.widgetWithText(TextButton, 'Open chat'),
+        );
+        expect(chat.onPressed, isNull);
+      },
+    );
+  }
+
+  testWidgets('dating photo preview only uploads after confirmation', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(450, 950));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var uploads = 0;
+    final repo = _Repository((path, method, body, _) {
+      if (path == 'me/dating/photo') {
+        expect(method, 'POST');
+        expect((body as FormData).files.single.value.filename, 'dating.png');
+        uploads++;
+      }
+      return switch (path) {
+        'me/dating/status' => {
+          'participation': 'active',
+          'profile_complete': true,
+        },
+        _ => {},
+      };
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(repo),
+          datingPhotoPickerProvider.overrideWithValue(
+            () async => XFile.fromData(
+              base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQImWNgYGAAAAAEAAGjChXjAAAAAElFTkSuQmCC',
+              ),
+              path: 'dating.png',
+            ),
+          ),
+          sessionProvider.overrideWith(
+            (ref) async => const AccountSession(false, true, 'verified', {
+              'dating_participation': true,
+            }),
+          ),
+        ],
+        child: const MaterialApp(home: SignedInHome()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dating'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit dating profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add dating photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preview dating photo'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(uploads, 0);
+    await tester.tap(find.text('Add dating photo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save photo'));
+    await tester.pumpAndSettle();
+    expect(uploads, 1);
+  });
+
+  for (final discovery in [true, false]) {
+    testWidgets('dating capabilities are independent (discovery: $discovery)', (
+      tester,
+    ) async {
+      final repo = _Repository(
+        (path, _, _, _) => switch (path) {
+          'me/dating/status' => {
+            'participation': 'active',
+            'profile_complete': true,
+            'eligible_for_future_discovery': true,
+            'discovery_available': discovery,
+            'matching_available': !discovery,
+          },
+          _ => {},
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWithValue(repo),
+            sessionProvider.overrideWith(
+              (ref) async => const AccountSession(false, true, 'verified', {
+                'dating_participation': true,
+              }),
+            ),
+          ],
+          child: const MaterialApp(home: SignedInHome()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dating'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Discover people'),
+        discovery ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('My likes'), discovery ? findsNothing : findsOneWidget);
+    });
+  }
+
   testWidgets('feed appends the cursor page and preserves earlier gists', (
     tester,
   ) async {
@@ -81,7 +312,9 @@ void main() {
   });
 
   testWidgets('composer submits text with private visibility', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({AuthRepository.key: 'test-token'});
+    FlutterSecureStorage.setMockInitialValues({
+      AuthRepository.key: 'test-token',
+    });
     Object? written;
     final repo = _Repository((path, method, body, _) {
       if (path == 'me/profile') return {'user_id': 1};
@@ -114,7 +347,14 @@ void main() {
     final payload = written as Map;
     expect(payload['body'], 'Hello GistKora');
     expect(payload['visibility'], 'private');
-    expect(payload['submission_id'], matches(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
+    expect(
+      payload['submission_id'],
+      matches(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      ),
+    );
     expect(payload.length, 3);
   });
 
@@ -358,6 +598,27 @@ void main() {
       }
     },
   );
+
+  test('dating refresh reauthorizes an already loaded match photo', () async {
+    const path = '/api/v1/me/dating/matches/42/photo';
+    final repo = _MediaRepository(1);
+    final scope = ProviderContainer(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(repo),
+        sessionProvider.overrideWith((ref) async => null),
+      ],
+    );
+    addTearDown(scope.dispose);
+    await scope.read(sessionProvider.future);
+    final subscription = scope.listen(protectedMedia(path), (_, _) {});
+    addTearDown(subscription.close);
+
+    expect(await scope.read(protectedMedia(path).future), [1]);
+    expect(repo.reads, 1);
+    scope.read(datingRevision.notifier).changed();
+    expect(await scope.read(protectedMedia(path).future), [1]);
+    expect(repo.reads, 2);
+  });
 
   testWidgets('unlike reconciles the server count', (tester) async {
     Json? update;

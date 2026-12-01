@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/network.dart';
 import '../../design/brand.dart';
+import '../home/signed_in_home.dart' show DatingMatchManagement;
 import 'session.dart';
 
 class AccountStage extends ConsumerStatefulWidget {
@@ -161,24 +162,34 @@ class _AccountStageState extends ConsumerState<AccountStage> {
             const SizedBox(height: 8),
             BrandCard(
               padding: EdgeInsets.zero,
-              child: Column(children: [
-                ListTile(
-                  leading: const Icon(Icons.shield_outlined),
-                  title: const Text('Account status'),
-                  subtitle: const Text('Review your eligibility and account access'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _busy ? null : () => Navigator.push(context,
-                    MaterialPageRoute<void>(builder: (_) => const AccountStage('/home'))),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.notifications_none),
-                  title: const Text('Account notices'),
-                  subtitle: const Text('Safety and account updates'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _busy ? null : _showNotices,
-                ),
-              ]),
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.shield_outlined),
+                    title: const Text('Account status'),
+                    subtitle: const Text(
+                      'Review your eligibility and account access',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _busy
+                        ? null
+                        : () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => const AccountStage('/home'),
+                            ),
+                          ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.notifications_none),
+                    title: const Text('Account notices'),
+                    subtitle: const Text('Safety and account updates'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _busy ? null : _showNotices,
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 24),
             Text('Session', style: Theme.of(context).textTheme.titleMedium),
@@ -187,29 +198,46 @@ class _AccountStageState extends ConsumerState<AccountStage> {
               padding: EdgeInsets.zero,
               child: ListTile(
                 leading: const Icon(Icons.logout, color: Brand.actionInk),
-                title: const Text('Sign out', style: TextStyle(color: Brand.actionInk)),
+                title: const Text(
+                  'Sign out',
+                  style: TextStyle(color: Brand.actionInk),
+                ),
                 subtitle: const Text('Sign out of this device'),
-                onTap: _busy ? null : () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      title: const Text('Sign out?'),
-                      content: const Text('You can sign in again with your Google account.'),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-                        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
-                      ],
-                    ),
-                  );
-                  if (confirmed == true && mounted) await _logout();
-                },
+                onTap: _busy
+                    ? null
+                    : () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Sign out?'),
+                            content: const Text(
+                              'You can sign in again with your Google account.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('Sign out'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true && mounted) await _logout();
+                      },
               ),
             ),
             if (_busy) const LinearProgressIndicator(),
-            if (_error != null) Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_error!, style: const TextStyle(color: Brand.actionInk)),
-            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(color: Brand.actionInk),
+                ),
+              ),
           ],
         ),
       ),
@@ -405,6 +433,20 @@ class _AccountStageState extends ConsumerState<AccountStage> {
                   TextButton(
                     onPressed: _busy ? null : _showNotices,
                     child: const Text('Account notices'),
+                  ),
+                if (widget.path == '/account-status' ||
+                    widget.path == '/eligibility-review' ||
+                    widget.path == '/declare-age')
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => const DatingMatchManagement(),
+                            ),
+                          ),
+                    child: const Text('Manage existing matches'),
                   ),
                 if (_error != null)
                   Padding(

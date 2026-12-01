@@ -217,26 +217,37 @@ void main() {
       final release = Completer<void>();
       var unauthorized = 0;
       dio.interceptors.clear();
-      dio.interceptors.add(InterceptorsWrapper(
-        onRequest: (request, handler) async {
-          entered.complete();
-          await release.future;
-          final response = Response(
-            requestOptions: request,
-            statusCode: status,
-            data: {'data': {'private': 'old account'}},
-          );
-          if (status == 401) {
-            handler.reject(DioException.badResponse(
-              statusCode: status, requestOptions: request, response: response,
-            ));
-          } else {
-            handler.resolve(response);
-          }
-        },
-      ));
-      final guarded = AuthRepository(ApiClient(dio), storage,
-        onUnauthorized: () => unauthorized++);
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) async {
+            entered.complete();
+            await release.future;
+            final response = Response(
+              requestOptions: request,
+              statusCode: status,
+              data: {
+                'data': {'private': 'old account'},
+              },
+            );
+            if (status == 401) {
+              handler.reject(
+                DioException.badResponse(
+                  statusCode: status,
+                  requestOptions: request,
+                  response: response,
+                ),
+              );
+            } else {
+              handler.resolve(response);
+            }
+          },
+        ),
+      );
+      final guarded = AuthRepository(
+        ApiClient(dio),
+        storage,
+        onUnauthorized: () => unauthorized++,
+      );
       final pending = guarded.accountData('me/profile');
       final checked = expectLater(pending, throwsA(isA<ApiFailure>()));
       await entered.future;
@@ -252,9 +263,15 @@ void main() {
     await storage.write(key: AuthRepository.key, value: 'current');
     failure = 401;
     var unauthorized = 0;
-    final guarded = AuthRepository(ApiClient(dio), storage,
-      onUnauthorized: () => unauthorized++);
-    await expectLater(guarded.accountData('me/profile'), throwsA(isA<ApiFailure>()));
+    final guarded = AuthRepository(
+      ApiClient(dio),
+      storage,
+      onUnauthorized: () => unauthorized++,
+    );
+    await expectLater(
+      guarded.accountData('me/profile'),
+      throwsA(isA<ApiFailure>()),
+    );
     expect(unauthorized, 1);
   });
 
@@ -263,13 +280,15 @@ void main() {
     final entered = Completer<void>();
     final release = Completer<void>();
     dio.interceptors.clear();
-    dio.interceptors.add(InterceptorsWrapper(
-      onRequest: (request, handler) async {
-        entered.complete();
-        await release.future;
-        handler.resolve(Response(requestOptions: request, statusCode: 204));
-      },
-    ));
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) async {
+          entered.complete();
+          await release.future;
+          handler.resolve(Response(requestOptions: request, statusCode: 204));
+        },
+      ),
+    );
     final pending = repository.logout();
     await entered.future;
     await storage.write(key: AuthRepository.key, value: 'new');
@@ -277,5 +296,4 @@ void main() {
     await pending;
     expect(await storage.read(key: AuthRepository.key), 'new');
   });
-
 }

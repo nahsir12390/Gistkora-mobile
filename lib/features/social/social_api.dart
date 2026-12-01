@@ -9,7 +9,9 @@ import '../../core/network.dart';
 import '../../design/brand.dart';
 import '../auth/session.dart';
 
-final relationshipRevision = NotifierProvider<RelationshipRevision, int>(RelationshipRevision.new);
+final relationshipRevision = NotifierProvider<RelationshipRevision, int>(
+  RelationshipRevision.new,
+);
 
 class RelationshipRevision extends Notifier<int> {
   @override
@@ -17,7 +19,13 @@ class RelationshipRevision extends Notifier<int> {
   void changed() => state++;
 }
 
-final networkRevision = NotifierProvider<RelationshipRevision, int>(RelationshipRevision.new);
+final networkRevision = NotifierProvider<RelationshipRevision, int>(
+  RelationshipRevision.new,
+);
+
+final datingRevision = NotifierProvider<RelationshipRevision, int>(
+  RelationshipRevision.new,
+);
 
 typedef Json = Map<String, dynamic>;
 List<Json> items(Object? value) =>
@@ -27,7 +35,8 @@ int? recordId(Object? value) => int.tryParse(value.toString());
 final socialData = FutureProvider.autoDispose.family<Json, String>((ref, path) {
   ref.watch(sessionProvider);
   ref.watch(relationshipRevision);
-  if (path.startsWith('me/') && path != 'me/profile') {
+  if ((path.startsWith('me/') && path != 'me/profile') ||
+      path.endsWith('/relationship')) {
     ref.watch(networkRevision);
   }
   final token = CancelToken();
@@ -43,6 +52,7 @@ final protectedMedia = FutureProvider.autoDispose.family<Uint8List, String>((
 ) {
   ref.watch(sessionProvider);
   ref.watch(relationshipRevision);
+  if (path.contains('/dating/')) ref.watch(datingRevision);
   final cancel = CancelToken();
   ref.onDispose(cancel.cancel);
   return ref.watch(authRepositoryProvider).accountImage(path, cancel);

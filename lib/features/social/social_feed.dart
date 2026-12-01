@@ -12,6 +12,11 @@ final homeDataProvider = FutureProvider.autoDispose
     .family<Json, (String, String?)>((ref, request) {
       ref.watch(sessionProvider);
       ref.watch(relationshipRevision);
+      if (request.$1.startsWith('me/dating/') ||
+          request.$1 == 'dating/discover') {
+        ref.watch(datingRevision);
+      }
+      if (request.$1 == 'me/dating/matches') ref.watch(networkRevision);
       final cancel = CancelToken();
       ref.onDispose(cancel.cancel);
       return ref
@@ -24,7 +29,12 @@ final homeDataProvider = FutureProvider.autoDispose
     }, retry: (_, _) => null);
 
 class SocialFeed extends ConsumerStatefulWidget {
-  const SocialFeed({super.key, this.path = 'feed', this.title = 'Home', this.onDiscover});
+  const SocialFeed({
+    super.key,
+    this.path = 'feed',
+    this.title = 'Home',
+    this.onDiscover,
+  });
   final String path, title;
   final VoidCallback? onDiscover;
 
@@ -113,7 +123,9 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
   Widget build(BuildContext context) {
     final provider = homeDataProvider((widget.path, null));
     ref.listen(provider, (previous, next) {
-      if (next.isLoading || next.hasError || (next.hasValue && !identical(previous?.value, next.value))) {
+      if (next.isLoading ||
+          next.hasError ||
+          (next.hasValue && !identical(previous?.value, next.value))) {
         _cancel?.cancel();
         _cancel = null;
         _more.clear();
@@ -151,13 +163,21 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
         if (_scroll.hasClients) _scroll.jumpTo(0);
       }
     }
+
     return Scaffold(
       appBar: AppBar(
         title: _home
             ? Image.asset(Brand.logo, width: 156, semanticLabel: 'GistKora')
             : Text(widget.title),
         centerTitle: !_home,
-        actions: [if (_home && widget.onDiscover != null) IconButton(tooltip: 'Find people', onPressed: widget.onDiscover, icon: const Icon(Icons.search_rounded))],
+        actions: [
+          if (_home && widget.onDiscover != null)
+            IconButton(
+              tooltip: 'Find people',
+              onPressed: widget.onDiscover,
+              icon: const Icon(Icons.search_rounded),
+            ),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
@@ -188,23 +208,45 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                     ),
                     const SizedBox(height: 10),
                     BrandCard(
-                      child: Column(children: [
-                        InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: compose,
-                          child: Row(children: [
-                            SocialImage((profile?['photo'] as Json?)?['path'] as String?, avatar: true),
-                            const SizedBox(width: 12),
-                            const Expanded(child: Text('What’s on your mind?', style: TextStyle(color: Brand.muted))),
-                          ]),
-                        ),
-                        const Divider(height: 22, color: Brand.border),
-                        Row(children: [
-                          TextButton.icon(onPressed: compose, icon: const Icon(Icons.image_outlined), label: const Text('Photo')),
-                          const Spacer(),
-                          FilledButton(onPressed: compose, child: const Text('Share a gist')),
-                        ]),
-                      ]),
+                      child: Column(
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: compose,
+                            child: Row(
+                              children: [
+                                SocialImage(
+                                  (profile?['photo'] as Json?)?['path']
+                                      as String?,
+                                  avatar: true,
+                                ),
+                                const SizedBox(width: 12),
+                                const Expanded(
+                                  child: Text(
+                                    'What’s on your mind?',
+                                    style: TextStyle(color: Brand.muted),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 22, color: Brand.border),
+                          Row(
+                            children: [
+                              TextButton.icon(
+                                onPressed: compose,
+                                icon: const Icon(Icons.image_outlined),
+                                label: const Text('Photo'),
+                              ),
+                              const Spacer(),
+                              FilledButton(
+                                onPressed: compose,
+                                child: const Text('Share a gist'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                     if (widget.onDiscover != null) ...[
                       const SizedBox(height: 12),
@@ -216,26 +258,52 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                           onTap: widget.onDiscover,
                           child: Padding(
                             padding: const EdgeInsets.all(16),
-                            child: Row(children: [
-                              const Expanded(child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Find your kind of people', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                                  SizedBox(height: 4),
-                                  Text('New connections. New possibilities.'),
-                                  SizedBox(height: 8),
-                                  Text('Explore people', style: TextStyle(color: Brand.actionInk, fontWeight: FontWeight.w700)),
-                                ],
-                              )),
-                              const SizedBox(width: 12),
-                              const Icon(Icons.favorite_rounded, color: Brand.actionInk, size: 36),
-                            ]),
+                            child: Row(
+                              children: [
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Find your kind of people',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 16,
+                                        ),
+                                      ),
+                                      SizedBox(height: 4),
+                                      Text(
+                                        'New connections. New possibilities.',
+                                      ),
+                                      SizedBox(height: 8),
+                                      Text(
+                                        'Explore people',
+                                        style: TextStyle(
+                                          color: Brand.actionInk,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Icon(
+                                  Icons.favorite_rounded,
+                                  color: Brand.actionInk,
+                                  size: 36,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ],
                     const SizedBox(height: 16),
-                    Text('Latest gists', style: Theme.of(context).textTheme.titleMedium),
+                    Text(
+                      'Latest gists',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ],
                 ),
               );
@@ -403,12 +471,17 @@ class _GistCardState extends ConsumerState<GistCard> {
           : rawTimestamp,
     )?.toLocal();
     final locale = MaterialLocalizations.of(context);
-    final elapsed = parsedTimestamp == null ? null : DateTime.now().difference(parsedTimestamp);
+    final elapsed = parsedTimestamp == null
+        ? null
+        : DateTime.now().difference(parsedTimestamp);
     final date = parsedTimestamp == null
         ? ''
-        : elapsed != null && !elapsed.isNegative && elapsed.inMinutes < 1 ? 'Just now'
-        : elapsed != null && !elapsed.isNegative && elapsed.inHours < 1 ? '${elapsed.inMinutes}m ago'
-        : elapsed != null && !elapsed.isNegative && elapsed.inDays < 1 ? '${elapsed.inHours}h ago'
+        : elapsed != null && !elapsed.isNegative && elapsed.inMinutes < 1
+        ? 'Just now'
+        : elapsed != null && !elapsed.isNegative && elapsed.inHours < 1
+        ? '${elapsed.inMinutes}m ago'
+        : elapsed != null && !elapsed.isNegative && elapsed.inDays < 1
+        ? '${elapsed.inHours}h ago'
         : '${locale.formatShortDate(parsedTimestamp)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(parsedTimestamp))}';
     final liked = _post['liked'] == true;
     return BrandCard(
@@ -423,14 +496,16 @@ class _GistCardState extends ConsumerState<GistCard> {
             ),
             title: Text(
               author?['display_name'] as String? ?? 'GistKora member',
-              maxLines: 1, overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(
               [
                 if (username != null) '@$username',
                 if (date.isNotEmpty) date,
               ].join(' · '),
-              maxLines: 2, overflow: TextOverflow.ellipsis,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
             ),
             onTap: username == null || owner
@@ -480,12 +555,16 @@ class _GistCardState extends ConsumerState<GistCard> {
               TextButton.icon(
                 onPressed: _busy ? null : _like,
                 icon: Icon(liked ? Icons.favorite : Icons.favorite_border),
-                label: Text('${_post['like_count'] ?? 0} ${_post['like_count'] == 1 ? 'like' : 'likes'}'),
+                label: Text(
+                  '${_post['like_count'] ?? 0} ${_post['like_count'] == 1 ? 'like' : 'likes'}',
+                ),
               ),
               TextButton.icon(
                 onPressed: widget.details ? null : _details,
                 icon: const Icon(Icons.chat_bubble_outline),
-                label: Text('${_post['comment_count'] ?? 0} ${_post['comment_count'] == 1 ? 'reply' : 'replies'}'),
+                label: Text(
+                  '${_post['comment_count'] ?? 0} ${_post['comment_count'] == 1 ? 'reply' : 'replies'}',
+                ),
               ),
             ],
           ),
@@ -613,12 +692,20 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
       return Scaffold(
         appBar: AppBar(title: const Text('Gist Trail')),
         body: access.hasError
-          ? BrandState('Gist unavailable', 'This gist may no longer be accessible.',
-              action: BrandButton('Retry', onPressed: () => ref.invalidate(socialData('posts/$_id'))))
-          : const BrandSkeleton(),
+            ? BrandState(
+                'Gist unavailable',
+                'This gist may no longer be accessible.',
+                action: BrandButton(
+                  'Retry',
+                  onPressed: () => ref.invalidate(socialData('posts/$_id')),
+                ),
+              )
+            : const BrandSkeleton(),
       );
     }
-    final next = comments.isLoading || comments.hasError ? null : (_paged ? _cursor : comments.value?['next_cursor'] as String?);
+    final next = comments.isLoading || comments.hasError
+        ? null
+        : (_paged ? _cursor : comments.value?['next_cursor'] as String?);
     return Scaffold(
       appBar: AppBar(title: const Text('Gist Trail')),
       body: ListView(
