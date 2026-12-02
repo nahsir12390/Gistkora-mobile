@@ -34,9 +34,11 @@ class SocialFeed extends ConsumerStatefulWidget {
     this.path = 'feed',
     this.title = 'Home',
     this.onDiscover,
+    this.notifications,
   });
   final String path, title;
   final VoidCallback? onDiscover;
+  final Widget? notifications;
 
   @override
   ConsumerState<SocialFeed> createState() => _SocialFeedState();
@@ -171,6 +173,7 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
             : Text(widget.title),
         centerTitle: !_home,
         actions: [
+          if (_home && widget.notifications != null) widget.notifications!,
           if (_home && widget.onDiscover != null)
             IconButton(
               tooltip: 'Find people',

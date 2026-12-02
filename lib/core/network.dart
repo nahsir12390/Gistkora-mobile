@@ -61,6 +61,7 @@ class ApiClient {
     Object? body,
     ProgressCallback? progress,
     bool list = false,
+    bool rawObject = false,
   }) async {
     if (Uri.parse(path).hasScheme ||
         path.startsWith('/') ||
@@ -82,6 +83,7 @@ class ApiClient {
         );
         if (response.statusCode == 204) return {};
         final payload = response.data;
+        if (rawObject && payload is Map<String, dynamic>) return payload;
         final result = payload is Map ? payload['data'] : null;
         if (result is Map<String, dynamic>) return result;
         if (list && result is List) return {'items': result};
@@ -154,6 +156,26 @@ class ApiClient {
     if (!allowed.hasMatch(path)) {
       throw const ApiFailure('Invalid image location.');
     }
+    return _protectedBytes(path, token, cancel);
+  }
+
+  Future<Uint8List> protectedAudio(
+    String path,
+    String token,
+    CancelToken cancel,
+  ) {
+    if (!RegExp(r'^/api/v1/conversations/[0-9]+/messages/[0-9]+/audio$')
+        .hasMatch(path)) {
+      throw const ApiFailure('Invalid audio location.');
+    }
+    return _protectedBytes(path, token, cancel);
+  }
+
+  Future<Uint8List> _protectedBytes(
+    String path,
+    String token,
+    CancelToken cancel,
+  ) async {
     final response = await _dio.get<List<int>>(
       path.substring('/api/v1/'.length),
       cancelToken: cancel,

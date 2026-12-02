@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/brand.dart';
 import '../auth/session.dart';
+import '../messaging/chats.dart';
+import '../notifications/notification_inbox.dart';
 import '../social/profiles.dart';
 import '../social/social_api.dart';
 import '../social/social_feed.dart';
@@ -51,7 +53,10 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
     body: IndexedStack(
       index: _tab,
       children: [
-        SocialFeed(onDiscover: () => _select(1)),
+        SocialFeed(
+          onDiscover: () => _select(1),
+          notifications: const NotificationBell(),
+        ),
         if (_loaded.contains(1))
           PeoplePage(onCommunities: () => _select(3))
         else
@@ -66,6 +71,16 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
           const SizedBox.shrink(),
         if (_loaded.contains(4))
           const _DatingLanding()
+        else
+          const SizedBox.shrink(),
+        if (_tab == 5)
+          ChatsPage(
+            onOpenConnections: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => const NetworkLists(initialTab: 1),
+              ),
+            ),
+          )
         else
           const SizedBox.shrink(),
       ],
@@ -102,10 +117,8 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
               _NavItem(
                 'Chats',
                 Icons.chat_bubble_outline_rounded,
-                onTap: () => socialMessage(
-                  context,
-                  'Private chats are currently unavailable.',
-                ),
+                selected: _tab == 5,
+                onTap: () => _select(5),
               ),
               _NavItem(
                 'Profile',
@@ -1739,6 +1752,13 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
     if (relationship is! Map) return const SizedBox.shrink();
     switch (relationship['connection']) {
       case 'connected':
+        final peer = recordId(row['peer_user_id']);
+        final session = ref.watch(sessionProvider);
+        final available =
+            !session.isLoading &&
+            !session.hasError &&
+            canChat(session.value) &&
+            peer != null;
         return SizedBox(
           width: double.infinity,
           child: Column(
@@ -1747,10 +1767,24 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
               const BrandChip('Connected', icon: Icons.check_circle_outline),
               const SizedBox(height: 6),
               Text(
-                'Private chat is currently unavailable.',
+                available
+                    ? 'Your social connection allows private chat.'
+                    : 'Private chat is currently unavailable.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              const TextButton(onPressed: null, child: Text('Open chat')),
+              TextButton(
+                onPressed: available && !_busy
+                    ? () async {
+                        setState(() => _busy = true);
+                        try {
+                          await openChatWithPeer(context, ref, peer);
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
+                      }
+                    : null,
+                child: const Text('Open chat'),
+              ),
             ],
           ),
         );

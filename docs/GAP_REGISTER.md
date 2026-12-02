@@ -8,7 +8,7 @@ Status: Open = unresolved; Partial = changes made, acceptance outstanding; Decis
 |---|---|---|---|
 | GK-001 | Match termination targets correct match | Verified | Pair-locked owned match termination covered by DatingMatchingTest. |
 | GK-002 | Unmatch after eligibility changes | Verified in automation | Owned match management and unmatch after eligibility changes covered by DatingMatchingTest and Flutter widgets. |
-| GK-003 | Reconnection chat history | Decision | ConversationAccess still needs an approved reconnection-history policy. |
+| GK-003 | Reconnection chat history | Verified in automation | Approved December 1, 2026. PrivateMessagingTest verifies that a pending request cannot restore access and that a newly accepted connection restores retained history to both participants. |
 | GK-004 | Eligibility normalization | Verified | EligibilityPolicy normalizes legacy ineligible to rejected. |
 | GK-005 | Private profile access for connections | Decision | Accepted connections do not independently unlock a private profile. |
 | GK-006 | Connection request authorization | Partial | SocialGraph checks consent, adult eligibility, blocking and cooldown. Private-target request context policy remains open. |

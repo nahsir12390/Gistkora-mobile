@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../design/brand.dart';
 import '../auth/onboarding.dart';
 import '../auth/session.dart';
+import '../messaging/chats.dart';
 import 'social_api.dart';
 import 'social_feed.dart';
 
@@ -542,6 +543,9 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
                         ),
                       ),
                     ),
+                  if (connection == 'connected' &&
+                      canChat(ref.watch(sessionProvider).value))
+                    OpenChatButton(widget.peer, enabled: !_busy),
                   for (final (label, path, method) in actions) ...[
                     if (connection == 'none' || path == 'connection/accept')
                       BrandButton(
@@ -1187,15 +1191,17 @@ class _NetworkListState extends ConsumerState<_NetworkList> {
                               ),
                           ],
                         )
-                      else if (widget.path == 'me/connections')
+                      else if (widget.path == 'me/connections') ...[
+                        if (canChat(ref.watch(sessionProvider).value))
+                          OpenChatButton(peer, enabled: !_busy),
                         TextButton(
                           onPressed: _busy
                               ? null
                               : () =>
                                     _change('users/$peer/connection', 'DELETE'),
                           child: const Text('Remove connection'),
-                        )
-                      else if (widget.path == 'me/following')
+                        ),
+                      ] else if (widget.path == 'me/following')
                         TextButton(
                           onPressed: _busy
                               ? null

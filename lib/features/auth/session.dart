@@ -18,11 +18,12 @@ class AccountSession {
     this.minimumAge = 18,
     this.displayName = '',
     this.username = '',
+    this.messagingChannel,
   });
 
   final bool restricted, onboarded;
   final String eligibility, ageDeclaration, displayName, username;
-  final String? policyVersion, acceptedPolicy;
+  final String? policyVersion, acceptedPolicy, messagingChannel;
   final int minimumAge;
   final Map<String, bool> capabilities;
 
@@ -197,6 +198,7 @@ class AuthRepository {
         minimumAge: eligibility['minimum_age'] as int? ?? 18,
         displayName: displayName,
         username: username,
+        messagingChannel: account['messaging_channel'] as String?,
       );
     } on ApiFailure catch (error) {
       if (error.status == 403) return restricted;
@@ -245,13 +247,48 @@ class AuthRepository {
     }
   }
 
-  Future<Uint8List> accountImage(String path, CancelToken cancel) async =>
-      _accountImage(path, cancel);
-
-  Future<Uint8List> _accountImage(String path, CancelToken cancel) async {
+  Future<String> authorizeMessagingChannel(
+    String channel,
+    String socketId,
+    CancelToken cancel,
+  ) async {
     final token = await _requireToken();
     try {
-      final bytes = await api.protectedImage(path, token, cancel);
+      final result = await api.data(
+        'messaging/broadcasting/auth',
+        method: 'POST',
+        token: token,
+        body: {'channel_name': channel, 'socket_id': socketId},
+        cancel: cancel,
+        rawObject: true,
+      );
+      final signature = result['auth'];
+      if (await storage.read(key: key) != token || signature is! String) {
+        throw const ApiFailure('Could not authorize the chat channel.');
+      }
+      return signature;
+    } on ApiFailure catch (error) {
+      if (error.status == 401 && await storage.read(key: key) == token) {
+        onUnauthorized?.call();
+      }
+      rethrow;
+    }
+  }
+
+  Future<Uint8List> accountImage(String path, CancelToken cancel) async =>
+      _accountMedia(path, cancel, api.protectedImage);
+
+  Future<Uint8List> accountAudio(String path, CancelToken cancel) =>
+      _accountMedia(path, cancel, api.protectedAudio);
+
+  Future<Uint8List> _accountMedia(
+    String path,
+    CancelToken cancel,
+    Future<Uint8List> Function(String, String, CancelToken) fetch,
+  ) async {
+    final token = await _requireToken();
+    try {
+      final bytes = await fetch(path, token, cancel);
       if (await storage.read(key: key) != token) {
         throw const ApiFailure('The account session changed.');
       }
