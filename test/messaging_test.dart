@@ -322,16 +322,22 @@ void main() {
       await tester.tap(find.byTooltip('Retry message'));
       await tester.pump();
       expect(find.text('Sending...'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
       expect(find.text('Private message'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(tester.takeException(), isNull);
       expect(tester.testTextInput.isVisible, isTrue);
+      await tester.enterText(find.byType(TextField), 'Next draft');
       repo.pendingSend!.complete({
         'message': {'id': 3, 'sender_id': 7, 'body': 'Hello'},
       });
       await tester.pumpAndSettle();
       expect(find.text('Sent'), findsOneWidget);
       expect(find.text('Hello'), findsOneWidget);
+      expect(find.text('Next draft'), findsOneWidget);
       expect(find.text('Private message'), findsOneWidget);
       expect(repo.historyReads, historyReads);
       expect(tester.testTextInput.isVisible, isTrue);
@@ -385,6 +391,7 @@ void main() {
       await tester.tap(find.byTooltip('Send message'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Temporary connection error'), findsOneWidget);
+      expect(find.text('Not sent'), findsOneWidget);
       await tester.tap(find.byTooltip('Retry message'));
       await tester.pumpAndSettle();
       expect(repo.sentIds, hasLength(2));

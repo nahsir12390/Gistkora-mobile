@@ -529,6 +529,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   late final Timer _poll;
   late final AppLifecycleListener _lifecycle;
   bool _sending = false;
+  bool _refreshAfterSend = false;
   Uint8List? _voiceDraft;
   String? _voiceId;
   bool _recordingVoice = false;
@@ -590,8 +591,11 @@ class _ConversationState extends ConsumerState<_Conversation> {
     if (!mounted ||
         !_currentAccount ||
         _revoked ||
-        _sending ||
         ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (_sending) {
+      _refreshAfterSend = true;
       return;
     }
     ref.invalidate(_chatPage((_path, null, false)));
@@ -658,15 +662,16 @@ class _ConversationState extends ConsumerState<_Conversation> {
     await _send();
   }
 
-  Future<void> _send() async {
+  Future<void> _send({bool retry = false}) async {
     if (_sending || _revoked || !_currentAccount || _cursor != null) return;
-    final body = _draft.text.trim();
+    final body = retry ? _pendingBody ?? '' : _draft.text.trim();
     final voice = _voiceDraft;
     if (voice == null && body.isEmpty) return;
     if (voice == null && body != _pendingBody) {
       _pendingBody = body;
       _pendingId = _uuid();
     }
+    if (voice == null && !retry) _draft.clear();
     setState(() {
       _sending = true;
       _error = null;
@@ -696,7 +701,6 @@ class _ConversationState extends ConsumerState<_Conversation> {
         throw const ApiFailure('Could not confirm delivery.');
       }
       if (voice == null) {
-        if (_draft.text.trim() == body) _draft.clear();
         _pendingBody = null;
         _pendingId = null;
       } else {
@@ -723,7 +727,13 @@ class _ConversationState extends ConsumerState<_Conversation> {
         setState(() => _error = socialError(error));
       }
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) {
+        setState(() => _sending = false);
+        if (_refreshAfterSend) {
+          _refreshAfterSend = false;
+          _refresh();
+        }
+      }
     }
   }
 
@@ -874,6 +884,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final latestId = messages.isEmpty ? 0 : recordId(messages.first['id']) ?? 0;
     final sending =
         ready && _sending && (_pendingBody != null || _voiceDraft != null);
+    final unsent =
+        ready && _error != null && _pendingBody != null && _voiceDraft == null;
     final displayed = [
       if (ready && _cursor == null)
         ..._recentlySent.entries
@@ -1007,7 +1019,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                               ),
                             ),
                           )
-                        : displayed.isEmpty && !sending
+                        : displayed.isEmpty && !sending && !unsent
                         ? const Center(
                             child: SingleChildScrollView(
                               child: BrandState(
@@ -1021,7 +1033,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                             reverse: true,
                             padding: const EdgeInsets.all(16),
                             children: [
-                              if (sending)
+                              if (sending || unsent)
                                 _MessageBubble(
                                   {
                                     'body': _voiceDraft == null
@@ -1031,7 +1043,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                   own: true,
                                   peerRead: 0,
                                   peerDelivered: 0,
-                                  status: 'Sending...',
+                                  status: sending ? 'Sending...' : 'Not sent',
                                 ),
                               for (final message in displayed)
                                 _MessageBubble(
@@ -1148,7 +1160,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                     onPressed:
                                         !ready || _sending || _cursor != null
                                         ? null
-                                        : _send,
+                                        : () => _send(retry: true),
                                     child: const Text('Retry'),
                                   ),
                                 )

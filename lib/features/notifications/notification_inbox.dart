@@ -12,6 +12,7 @@ import '../messaging/chat_realtime.dart';
 import '../messaging/chats.dart';
 import '../social/profiles.dart';
 import '../social/social_api.dart';
+import 'android_push.dart';
 
 bool _available(AsyncValue<AccountSession?> session) =>
     !session.isLoading &&
@@ -329,6 +330,7 @@ class _NotificationInboxState extends ConsumerState<_NotificationInbox> {
       appBar: AppBar(
         title: const Text('Notifications'),
         actions: [
+          if (available) const PushSettingsButton(),
           if (available &&
               (recordId(ref.watch(_unread).value?['count']) ?? 0) > 0)
             IconButton(

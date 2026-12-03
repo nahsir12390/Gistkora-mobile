@@ -1,4 +1,6 @@
 import 'package:dio/dio.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -342,7 +344,20 @@ class AuthRepository {
         await api.data('auth/logout', method: 'POST', token: token);
       }
     } on ApiFailure catch (error) {
-      if (error.status != 401) rethrow;
+      if (error.status != 401) {
+        if (Firebase.apps.isNotEmpty && await storage.read(key: key) == token) {
+          try {
+            // The server uses registration-token addressing.
+            // ignore: deprecated_member_use
+            await FirebaseMessaging.instance.deleteToken().timeout(
+              const Duration(seconds: 3),
+            );
+          } catch (_) {
+            // Remote or Firebase session cleanup can be unavailable offline.
+          }
+        }
+        rethrow;
+      }
     } finally {
       if (await storage.read(key: key) == token) {
         await storage.delete(key: key);

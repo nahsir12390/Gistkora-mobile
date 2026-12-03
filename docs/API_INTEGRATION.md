@@ -63,3 +63,6 @@ For local testing set `IN_APP_NOTIFICATIONS_ENABLED=true` in the Laravel process
 
 
 While the app is in the foreground, an authorized Reverb notification signal refreshes the unread count and inbox. A count increase plays the Android system notification tone. Initial loading and unchanged counts are silent. A 45-second foreground check remains available when the socket is offline. System push delivery and alerts while the app is closed remain separate.
+
+
+Android background push requires a matching, Git-ignored `android/app/google-services.json`. With the Laravel `background_push` capability, Home ? Notifications ? Phone alerts offers explicit opt-in. The app requests Android permission, registers the Firebase token on `POST /api/v1/me/devices`, then saves the account push preference. Registration is refreshed for opted-in sessions and when Firebase rotates its token. Laravel binds each registration to the current Sanctum token and deletes it when that token is revoked after sign-out.

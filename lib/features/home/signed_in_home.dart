@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../design/brand.dart';
 import '../auth/session.dart';
 import '../messaging/chats.dart';
+import '../notifications/android_push.dart';
 import '../notifications/notification_inbox.dart';
 import '../social/profiles.dart';
 import '../social/social_api.dart';
@@ -49,89 +50,92 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
   });
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: IndexedStack(
-      index: _tab,
-      children: [
-        SocialFeed(
-          onDiscover: () => _select(1),
-          notifications: const NotificationBell(),
-        ),
-        if (_loaded.contains(1))
-          PeoplePage(onCommunities: () => _select(3))
-        else
-          const SizedBox.shrink(),
-        if (_loaded.contains(2))
-          const SocialProfile()
-        else
-          const SizedBox.shrink(),
-        if (_loaded.contains(3))
-          _CommunityList(onBack: () => _select(1))
-        else
-          const SizedBox.shrink(),
-        if (_loaded.contains(4))
-          const _DatingLanding()
-        else
-          const SizedBox.shrink(),
-        if (_tab == 5)
-          ChatsPage(
-            onOpenConnections: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => const NetworkLists(initialTab: 1),
+  Widget build(BuildContext context) {
+    ref.watch(keepPushRegistered);
+    return Scaffold(
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          SocialFeed(
+            onDiscover: () => _select(1),
+            notifications: const NotificationBell(),
+          ),
+          if (_loaded.contains(1))
+            PeoplePage(onCommunities: () => _select(3))
+          else
+            const SizedBox.shrink(),
+          if (_loaded.contains(2))
+            const SocialProfile()
+          else
+            const SizedBox.shrink(),
+          if (_loaded.contains(3))
+            _CommunityList(onBack: () => _select(1))
+          else
+            const SizedBox.shrink(),
+          if (_loaded.contains(4))
+            const _DatingLanding()
+          else
+            const SizedBox.shrink(),
+          if (_tab == 5)
+            ChatsPage(
+              onOpenConnections: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => const NetworkLists(initialTab: 1),
+                ),
               ),
-            ),
-          )
-        else
-          const SizedBox.shrink(),
-      ],
-    ),
-    bottomNavigationBar: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Brand.border)),
+            )
+          else
+            const SizedBox.shrink(),
+        ],
       ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 70,
-          child: Row(
-            children: [
-              _NavItem(
-                'Home',
-                Icons.home_rounded,
-                selected: _tab == 0,
-                onTap: () => _select(0),
-              ),
-              _NavItem(
-                'Discover',
-                Icons.explore_outlined,
-                selected: _tab == 1 || _tab == 3,
-                onTap: () => _select(1),
-              ),
-              _NavItem(
-                'Dating',
-                Icons.favorite_border_rounded,
-                selected: _tab == 4,
-                onTap: () => _select(4),
-              ),
-              _NavItem(
-                'Chats',
-                Icons.chat_bubble_outline_rounded,
-                selected: _tab == 5,
-                onTap: () => _select(5),
-              ),
-              _NavItem(
-                'Profile',
-                Icons.person_outline_rounded,
-                selected: _tab == 2,
-                onTap: () => _select(2),
-              ),
-            ],
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: Brand.border)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 70,
+            child: Row(
+              children: [
+                _NavItem(
+                  'Home',
+                  Icons.home_rounded,
+                  selected: _tab == 0,
+                  onTap: () => _select(0),
+                ),
+                _NavItem(
+                  'Discover',
+                  Icons.explore_outlined,
+                  selected: _tab == 1 || _tab == 3,
+                  onTap: () => _select(1),
+                ),
+                _NavItem(
+                  'Dating',
+                  Icons.favorite_border_rounded,
+                  selected: _tab == 4,
+                  onTap: () => _select(4),
+                ),
+                _NavItem(
+                  'Chats',
+                  Icons.chat_bubble_outline_rounded,
+                  selected: _tab == 5,
+                  onTap: () => _select(5),
+                ),
+                _NavItem(
+                  'Profile',
+                  Icons.person_outline_rounded,
+                  selected: _tab == 2,
+                  onTap: () => _select(2),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _NavItem extends StatelessWidget {

@@ -1,5 +1,8 @@
 package com.gistkora.gistkora
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
@@ -13,6 +16,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                "gistkora_alerts",
+                "GistKora alerts",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "gistkora/notifications")
             .setMethodCallHandler { call, result ->
                 if (call.method != "play") {
