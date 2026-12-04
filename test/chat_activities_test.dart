@@ -195,7 +195,7 @@ void main() {
         repo,
         (context) => openShareGist(context, _owner, post: {'id': 6}),
       );
-      await tester.enterText(find.byType(TextField), '@amina');
+      await tester.enterText(find.byType(TextField).first, '@amina');
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Amina'));

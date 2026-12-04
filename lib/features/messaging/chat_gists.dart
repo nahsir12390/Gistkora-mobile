@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../design/brand.dart';
 import '../auth/session.dart';
 import '../social/social_api.dart';
+import '../social/social_feed.dart' show GistDetails;
 import 'chat_realtime.dart';
 
 final _shareChoices = FutureProvider.autoDispose.family<Json, (String, String)>(
@@ -52,37 +53,11 @@ void _openGist(BuildContext context, Json gist) {
   final community = recordId(gist['community_id']);
   final id = recordId(gist['id']);
   if (id == null) return;
-  final path = community == null
-      ? 'posts/$id'
-      : 'communities/$community/posts/$id';
   Navigator.push<void>(
     context,
     MaterialPageRoute(
-      builder: (_) => Consumer(
-        builder: (context, ref, _) {
-          final provider = socialData(path);
-          return Scaffold(
-            appBar: AppBar(title: const Text('Original gist')),
-            body: ref
-                .watch(provider)
-                .when(
-                  loading: () => const BrandSkeleton(),
-                  error: (_, _) => const BrandState(
-                    'Gist unavailable',
-                    'The post may have been removed or its visibility changed.',
-                  ),
-                  data: (post) => ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      if (post['body'] case final String body) Text(body),
-                      for (final image in items(post['images']))
-                        SocialImage(image['path'] as String?),
-                    ],
-                  ),
-                ),
-          );
-        },
-      ),
+      builder: (_) =>
+          GistDetails({'id': id, 'community_id': ?community}, const {}, (_) {}),
     ),
   );
 }
@@ -301,11 +276,56 @@ class _ShareGistState extends ConsumerState<_ShareGist> {
     }).toList();
     final next = _paged ? _cursor : page?['next_cursor'] as String?;
     return Scaffold(
+      backgroundColor: Brand.cream,
       appBar: AppBar(title: const Text('Share a Gist')),
       body: ListView(
         padding: const EdgeInsets.all(16),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
+          if (post != null) ...[
+            BrandCard(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (items(post['images']).firstOrNull?['path']
+                      case final String path)
+                    SocialImage(path, avatar: true)
+                  else
+                    const CircleAvatar(
+                      backgroundColor: Brand.lavender,
+                      foregroundColor: Brand.plum,
+                      child: Icon(Icons.ios_share_outlined),
+                    ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Sharing this gist',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          (post['body'] as String?)?.trim().isNotEmpty == true
+                              ? post['body'] as String
+                              : 'Photo gist',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
           if (widget.conversation == null || postId == null) ...[
+            if (widget.conversation == null) ...[
+              Text('Send to', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+            ],
             if (widget.conversation != null)
               Wrap(
                 children: [
@@ -362,6 +382,7 @@ class _ShareGistState extends ConsumerState<_ShareGist> {
                 });
               },
             ),
+            const SizedBox(height: 10),
             if (resource.isLoading)
               const BrandSkeleton()
             else if (resource.hasError)
@@ -375,24 +396,50 @@ class _ShareGistState extends ConsumerState<_ShareGist> {
               )
             else ...[
               if (visibleRows.isEmpty)
-                const ListTile(title: Text('No matching results')),
+                BrandState(
+                  _filter.isEmpty
+                      ? 'Nothing to show yet'
+                      : 'No matching results',
+                  _filter.isNotEmpty
+                      ? 'Try a different search.'
+                      : widget.conversation == null
+                      ? 'Accept a connection to share a gist in chat.'
+                      : 'Choose another source to find a gist.',
+                ),
               for (final row in visibleRows)
                 if (widget.conversation == null)
-                  ListTile(
-                    title: Text(
-                      row['display_name'] as String? ?? 'Private profile',
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: BrandCard(
+                      padding: EdgeInsets.zero,
+                      child: ListTile(
+                        leading: BrandAvatar(
+                          (row['display_name'] as String?)
+                                  ?.trim()
+                                  .characters
+                                  .firstOrNull ??
+                              '?',
+                        ),
+                        title: Text(
+                          row['display_name'] as String? ?? 'Private profile',
+                        ),
+                        subtitle: row['username'] == null
+                            ? null
+                            : Text('@${row['username']}'),
+                        selected: _peer == recordId(row['user_id']),
+                        trailing: _peer == recordId(row['user_id'])
+                            ? const Icon(Icons.check)
+                            : const Icon(
+                                Icons.radio_button_unchecked,
+                                size: 18,
+                              ),
+                        onTap: _busy
+                            ? null
+                            : () => setState(
+                                () => _peer = recordId(row['user_id']),
+                              ),
+                      ),
                     ),
-                    subtitle: row['username'] == null
-                        ? null
-                        : Text('@${row['username']}'),
-                    selected: _peer == recordId(row['user_id']),
-                    trailing: _peer == recordId(row['user_id'])
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: _busy
-                        ? null
-                        : () =>
-                              setState(() => _peer = recordId(row['user_id'])),
                   )
                 else if (_showCommunities && _community == null)
                   ListTile(
@@ -425,8 +472,7 @@ class _ShareGistState extends ConsumerState<_ShareGist> {
                 ),
             ],
           ],
-          if (postId != null &&
-              (widget.conversation != null || _peer != null)) ...[
+          if (postId != null) ...[
             if (widget.conversation != null)
               TextButton(
                 onPressed: _busy ? null : () => setState(() => _post = null),
@@ -446,7 +492,9 @@ class _ShareGistState extends ConsumerState<_ShareGist> {
             BrandButton(
               _busy ? 'Sharing…' : 'Share in chat',
               icon: Icons.send_outlined,
-              onPressed: _busy ? null : () => _send(postId),
+              onPressed: _busy || (widget.conversation == null && _peer == null)
+                  ? null
+                  : () => _send(postId),
             ),
           ],
           if (_error case final error?)

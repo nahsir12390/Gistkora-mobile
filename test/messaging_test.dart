@@ -28,6 +28,7 @@ class _ChatsRepository extends AuthRepository {
   Completer<Map<String, dynamic>>? pendingSend;
   bool paginate = false;
   bool olderUnavailable = false;
+  bool previewEnabled = false;
   Completer<Map<String, dynamic>>? pendingHistory;
 
   @override
@@ -51,6 +52,8 @@ class _ChatsRepository extends AuthRepository {
               'peer_display_name': 'Ada',
               'unread_count': unread,
               'last_message_id': 1,
+              if (previewEnabled)
+                'preview': {'text': 'Catch up later?', 'outgoing': true},
             },
         ],
       };
@@ -145,6 +148,23 @@ Future<void> _launch(
 }
 
 void main() {
+  testWidgets('inbox shows message context and Chat tools are one tap away', (
+    tester,
+  ) async {
+    final repo = _ChatsRepository()..previewEnabled = true;
+    await _launch(tester, repo, enabled: true);
+    expect(find.text('You: Catch up later?'), findsOneWidget);
+    await tester.tap(find.text('Ada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Chat tools'));
+    await tester.pumpAndSettle();
+    expect(find.text('Give Us a Topic'), findsOneWidget);
+    expect(find.text('Share a Gist'), findsOneWidget);
+    expect(find.text('Shared Collection'), findsOneWidget);
+    expect(find.text('Games'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'chat header opens the permitted profile and deletion asks first',
     (tester) async {
@@ -295,7 +315,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Record voice note'), findsNothing);
     repo.voiceEnabled = true;
-    await tester.tap(find.byTooltip('Refresh messages'));
+    await tester.tap(find.byTooltip('Chat options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Refresh messages'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Record voice note'), findsOneWidget);
   });
@@ -519,7 +541,9 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Keep typing');
     expect(tester.testTextInput.isVisible, isTrue);
     repo.pendingHistory = Completer<Map<String, dynamic>>();
-    await tester.tap(find.byTooltip('Refresh messages'));
+    await tester.tap(find.byTooltip('Chat options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Refresh messages'));
     await tester.pump();
     expect(find.text('Private message'), findsOneWidget);
     expect(find.text('Keep typing'), findsOneWidget);
@@ -561,7 +585,9 @@ void main() {
       expect(repo.sentIds.last, repo.sentIds.first);
       expect(repo.sentIds.first, isA<String>());
       repo.revoked = true;
-      await tester.tap(find.byTooltip('Refresh messages'));
+      await tester.tap(find.byTooltip('Chat options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Refresh messages'));
       await tester.pumpAndSettle();
       expect(find.text('Private message'), findsNothing);
       expect(find.byType(TextField), findsNothing);

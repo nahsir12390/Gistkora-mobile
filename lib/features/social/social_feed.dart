@@ -260,13 +260,16 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                     if (widget.onDiscover != null) ...[
                       const SizedBox(height: 12),
                       Material(
-                        color: Brand.blush,
+                        color: const Color(0xffffede8),
                         borderRadius: BorderRadius.circular(20),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(20),
                           onTap: widget.onDiscover,
                           child: Padding(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
                             child: Row(
                               children: [
                                 const Expanded(
@@ -274,18 +277,6 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        'Find your kind of people',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 16,
-                                        ),
-                                      ),
-                                      SizedBox(height: 4),
-                                      Text(
-                                        'New connections. New possibilities.',
-                                      ),
-                                      SizedBox(height: 8),
                                       Text(
                                         'Explore people',
                                         style: TextStyle(
@@ -298,9 +289,9 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                                 ),
                                 const SizedBox(width: 12),
                                 const Icon(
-                                  Icons.favorite_rounded,
+                                  Icons.arrow_forward_rounded,
                                   color: Brand.actionInk,
-                                  size: 36,
+                                  size: 20,
                                 ),
                               ],
                             ),
@@ -610,16 +601,23 @@ class GistDetails extends ConsumerStatefulWidget {
 class _GistDetailsState extends ConsumerState<GistDetails> {
   late Json _post = widget.initial;
   final _comment = TextEditingController();
+  final _commentFocus = FocusNode();
+  final _composerKey = GlobalKey();
+  Json? _replyTarget;
   final _older = <Json>[];
   String? _cursor;
   bool _paged = false, _pending = false, _loadingOlder = false;
   int _privacyGeneration = 0;
   int get _id => recordId(_post['id'])!;
-  String get _thread => 'posts/$_id/comments';
+  int? get _community => recordId(widget.initial['community_id']);
+  String get _prefix => _community == null ? '' : 'communities/$_community/';
+  String get _postPath => '${_prefix}posts/$_id';
+  String get _thread => '$_postPath/comments';
 
   @override
   void dispose() {
     _comment.dispose();
+    _commentFocus.dispose();
     super.dispose();
   }
 
@@ -654,7 +652,7 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
         final reason = await reportReason(context);
         if (reason == null || !mounted) return;
         await repo.accountData(
-          'comments/$id/report',
+          '${_prefix}comments/$id/report',
           method: 'POST',
           body: {'reason': reason},
         );
@@ -666,9 +664,15 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
         return;
       }
       await repo.accountData(
-        action == 'add' ? _thread : 'comments/$id',
+        action == 'add' ? _thread : '${_prefix}comments/$id',
         method: action == 'add' ? 'POST' : 'DELETE',
-        body: action == 'add' ? {'body': _comment.text.trim()} : null,
+        body: action == 'add'
+            ? {
+                'body': _comment.text.trim(),
+                if (recordId(_replyTarget?['id']) case final int target)
+                  'reply_to_comment_id': target,
+              }
+            : null,
       );
       if (!mounted) return;
       if (action == 'add') _comment.clear();
@@ -677,8 +681,9 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
         _older.clear();
         _paged = false;
         _cursor = null;
+        if (action == 'add') _replyTarget = null;
       });
-      final updated = await repo.accountData('posts/$_id');
+      final updated = await repo.accountData(_postPath);
       if (mounted) _sync(updated);
     } catch (error) {
       if (mounted) socialMessage(context, socialError(error));
@@ -696,9 +701,23 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
     }
   }
 
+  void _replyTo(Json entry) {
+    setState(() => _replyTarget = entry);
+    _commentFocus.requestFocus();
+    if (_composerKey.currentContext case final target?) {
+      Scrollable.ensureVisible(
+        target,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        alignment: .2,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    ref.listen(socialData('posts/$_id'), (_, next) {
+    ref.listen(socialData(_postPath), (_, next) {
       if (next.hasValue && !_pending) {
         _sync(next.value);
       }
@@ -709,9 +728,10 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
         _older.clear();
         _paged = false;
         _cursor = null;
+        _replyTarget = null;
       });
     });
-    final access = ref.watch(socialData('posts/$_id'));
+    final access = ref.watch(socialData(_postPath));
     final comments = ref.watch(socialData(_thread));
     if (access.isLoading || access.hasError || !access.hasValue) {
       return Scaffold(
@@ -722,7 +742,7 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
                 'This gist may no longer be accessible.',
                 action: BrandButton(
                   'Retry',
-                  onPressed: () => ref.invalidate(socialData('posts/$_id')),
+                  onPressed: () => ref.invalidate(socialData(_postPath)),
                 ),
               )
             : const BrandSkeleton(),
@@ -731,25 +751,65 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
     final next = comments.isLoading || comments.hasError
         ? null
         : (_paged ? _cursor : comments.value?['next_cursor'] as String?);
+    final entries = [...items(comments.value?['items']), ..._older];
     return Scaffold(
       appBar: AppBar(title: const Text('Gist Trail')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          GistCard(
-            _post,
-            limits: widget.limits,
-            details: true,
-            onChange: _sync,
-          ),
+          if (_community == null)
+            GistCard(
+              _post,
+              limits: widget.limits,
+              details: true,
+              onChange: _sync,
+            )
+          else
+            BrandCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (access.value?['body'] case final String body) Text(body),
+                  for (final image in items(access.value?['images']))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: SocialImage(image['path'] as String?),
+                    ),
+                ],
+              ),
+            ),
           const SizedBox(height: 12),
           Text(
             'The conversation',
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 8),
+          if (_replyTarget case final target?)
+            BrandCard(
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                leading: const Icon(Icons.reply_rounded),
+                title: Text(
+                  'Replying to ${(target['author'] as Json?)?['display_name'] ?? 'a member'}',
+                ),
+                subtitle: Text(
+                  target['body'] as String? ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: 'Cancel comment reply',
+                  onPressed: _pending
+                      ? null
+                      : () => setState(() => _replyTarget = null),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+            ),
           TextField(
+            key: _composerKey,
             controller: _comment,
+            focusNode: _commentFocus,
             enabled: !_pending,
             maxLength: recordId(widget.limits['comment']) ?? 1000,
             decoration: const InputDecoration(labelText: 'Write a reply'),
@@ -765,41 +825,75 @@ class _GistDetailsState extends ConsumerState<GistDetails> {
               onPressed: () => ref.invalidate(socialData(_thread)),
             ),
           if (comments.hasValue && !comments.isLoading && !comments.hasError)
-            for (final entry in [...items(comments.value?['items']), ..._older])
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: SocialImage(
-                  (entry['author'] as Json?)?['photo_path'] as String?,
-                  avatar: true,
-                ),
-                title: Text(
-                  (entry['author'] as Json?)?['display_name'] as String? ??
-                      'GistKora member',
-                ),
-                subtitle: Text(entry['body'] as String? ?? ''),
-                onTap: switch ((entry['author'] as Json?)?['username']) {
-                  final String handle when entry['is_owner'] != true =>
-                    () => openPublicProfile(context, handle),
-                  _ => null,
-                },
-                trailing: PopupMenuButton<String>(
-                  enabled: !_pending,
-                  onSelected: (action) =>
-                      _commentAction(action, recordId(entry['id'])),
-                  itemBuilder: (_) => [
-                    if (entry['is_owner'] == true)
-                      const PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete reply'),
-                      )
-                    else
-                      const PopupMenuItem(
-                        value: 'report',
-                        child: Text('Report reply'),
+            if (entries.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 18),
+                child: Center(child: Text('No comments yet')),
+              )
+            else
+              for (final entry in entries)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: SocialImage(
+                    (entry['author'] as Json?)?['photo_path'] as String?,
+                    avatar: true,
+                  ),
+                  title: Text(
+                    (entry['author'] as Json?)?['display_name'] as String? ??
+                        'GistKora member',
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (entry['reply_to'] case final Json reply)
+                        Container(
+                          margin: const EdgeInsets.symmetric(vertical: 6),
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Brand.lavender,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            reply['available'] == true
+                                ? '${(reply['author'] as Json?)?['display_name'] ?? 'GistKora member'} · ${reply['excerpt'] ?? ''}'
+                                : 'Original comment unavailable',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      Text(entry['body'] as String? ?? ''),
+                      TextButton.icon(
+                        onPressed: _pending || recordId(entry['id']) == null
+                            ? null
+                            : () => _replyTo(entry),
+                        icon: const Icon(Icons.reply_rounded, size: 16),
+                        label: const Text('Reply to comment'),
                       ),
-                  ],
+                    ],
+                  ),
+                  onTap: switch ((entry['author'] as Json?)?['username']) {
+                    final String handle when entry['is_owner'] != true =>
+                      () => openPublicProfile(context, handle),
+                    _ => null,
+                  },
+                  trailing: PopupMenuButton<String>(
+                    enabled: !_pending,
+                    onSelected: (action) =>
+                        _commentAction(action, recordId(entry['id'])),
+                    itemBuilder: (_) => [
+                      if (entry['is_owner'] == true)
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text('Delete reply'),
+                        )
+                      else
+                        const PopupMenuItem(
+                          value: 'report',
+                          child: Text('Report reply'),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
           if (next != null)
             BrandButton(
               'Older replies',

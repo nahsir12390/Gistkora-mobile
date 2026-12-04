@@ -200,10 +200,21 @@ class _ChatAvatar extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(15),
-        gradient: const LinearGradient(
+        gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xffb83552), Brand.plum],
+          colors: [
+            switch (name.toLowerCase().codeUnits.fold(
+                  0,
+                  (sum, unit) => sum + unit,
+                ) %
+                3) {
+              0 => Brand.actionInk,
+              1 => Brand.purple,
+              _ => const Color(0xff71518d),
+            },
+            Brand.plum,
+          ],
         ),
       ),
       child: Text(
@@ -605,6 +616,16 @@ class _InboxTile extends StatelessWidget {
         ? _chatTimestamp(context, chat['updated_at'])
         : MaterialLocalizations.of(context).formatShortDate(date);
     final theme = Theme.of(context).textTheme;
+    final preview = chat['preview'] as Json?;
+    final previewText = preview?['text'] as String?;
+    final subtitle = switch (previewText) {
+      final String message when message.isNotEmpty =>
+        preview?['outgoing'] == true ? 'You: $message' : message,
+      _ when unread == 1 => '1 unread message',
+      _ when unread > 1 => '$unread unread messages',
+      _ when recordId(chat['last_message_id']) == null => 'Start chatting',
+      _ => 'View messages',
+    };
     return Material(
       color: selected
           ? Brand.lavender
@@ -642,15 +663,7 @@ class _InboxTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      unread > 0
-                          ? (unread == 1
-                                ? '1 unread message'
-                                : '$unread unread messages')
-                          : chat['muted'] == true
-                          ? 'Muted conversation'
-                          : recordId(chat['last_message_id']) == null
-                          ? 'Start chatting'
-                          : 'Open conversation',
+                      subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.bodySmall?.copyWith(
@@ -673,7 +686,11 @@ class _InboxTile extends StatelessWidget {
                       ),
                     const SizedBox(height: 4),
                     if (unread > 0)
-                      ExcludeSemantics(
+                      Semantics(
+                        label: unread == 1
+                            ? '1 unread message'
+                            : '$unread unread messages',
+                        excludeSemantics: true,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
@@ -690,6 +707,12 @@ class _InboxTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                      )
+                    else if (chat['muted'] == true)
+                      const Icon(
+                        Icons.notifications_off_outlined,
+                        size: 16,
+                        color: Brand.muted,
                       )
                     else
                       const Icon(
@@ -1172,6 +1195,95 @@ class _ConversationState extends ConsumerState<_Conversation> {
     }
   }
 
+  Future<void> _openChatTools() async {
+    final tool = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Brand.cream,
+      builder: (context) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Chat tools',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 12),
+            for (final tool in const [
+              (
+                'topics',
+                Icons.lightbulb_outline,
+                'Give Us a Topic',
+                'Pick a question to talk about',
+              ),
+              (
+                'share',
+                Icons.ios_share_outlined,
+                'Share a Gist',
+                'Send a post into this chat',
+              ),
+              (
+                'games',
+                Icons.sports_esports_outlined,
+                'Games',
+                'Invite your connection to play',
+              ),
+              (
+                'collection',
+                Icons.bookmark_border,
+                'Shared Collection',
+                'Open gists you saved together',
+              ),
+            ])
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: BrandCard(
+                  padding: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: Brand.lavender,
+                      foregroundColor: Brand.plum,
+                      child: Icon(tool.$2),
+                    ),
+                    title: Text(tool.$3),
+                    subtitle: Text(tool.$4),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.pop(context, tool.$1),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || !_currentAccount || _revoked) return;
+    switch (tool) {
+      case 'topics':
+        final message = await openConversationTopics(
+          context,
+          conversation: widget.id,
+          owner: widget.owner,
+        );
+        if (!mounted || message == null || !_currentAccount || _revoked) return;
+        final id = recordId(message['id']);
+        if (id != null) setState(() => _recentlySent[id] = message);
+        _showNewest();
+      case 'share':
+        await openShareGist(context, widget.owner, conversation: widget.id);
+      case 'games':
+        await openChatGames(context, widget.owner, widget.id);
+      case 'collection':
+        await openSharedCollection(context, widget.owner, widget.id);
+      default:
+        return;
+    }
+    if (mounted) _refresh();
+  }
+
   Future<void> _reportMessage(int id) async {
     final reason = await reportReason(context);
     if (!mounted || !_currentAccount || _revoked || reason == null) return;
@@ -1419,45 +1531,22 @@ class _ConversationState extends ConsumerState<_Conversation> {
                 ),
               ),
         actions: [
-          IconButton(
-            tooltip: 'Refresh messages',
-            icon: const Icon(Icons.refresh),
-            onPressed: _refresh,
-          ),
+          if (ready)
+            IconButton(
+              tooltip: 'Chat tools',
+              icon: const Icon(
+                Icons.auto_awesome_outlined,
+                color: Brand.actionInk,
+              ),
+              onPressed: _openChatTools,
+            ),
           if (ready)
             PopupMenuButton<String>(
               tooltip: 'Chat options',
               enabled: !_savingPreference,
               onSelected: (field) async {
-                if (field == 'topics') {
-                  final message = await openConversationTopics(
-                    context,
-                    conversation: widget.id,
-                    owner: widget.owner,
-                  );
-                  if (!mounted ||
-                      message == null ||
-                      !_currentAccount ||
-                      _revoked) {
-                    return;
-                  }
-                  final id = recordId(message['id']);
-                  if (id != null) setState(() => _recentlySent[id] = message);
-                  _showNewest();
+                if (field == 'refresh') {
                   _refresh();
-                } else if (field == 'share-gist') {
-                  await openShareGist(
-                    context,
-                    widget.owner,
-                    conversation: widget.id,
-                  );
-                  if (mounted) _refresh();
-                } else if (field == 'games') {
-                  await openChatGames(context, widget.owner, widget.id);
-                  if (mounted) _refresh();
-                } else if (field == 'collection') {
-                  await openSharedCollection(context, widget.owner, widget.id);
-                  if (mounted) _refresh();
                 } else if (field == 'profile' && peer != null) {
                   await openConnectionProfile(context, peer);
                 } else if (field == 'delete') {
@@ -1470,39 +1559,9 @@ class _ConversationState extends ConsumerState<_Conversation> {
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(
-                  value: 'topics',
-                  // Keep the activity controls grouped ahead of chat management.
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.lightbulb_outline),
-                    title: Text('Give Us a Topic'),
-                  ),
+                  value: 'refresh',
+                  child: Text('Refresh messages'),
                 ),
-                const PopupMenuItem(
-                  value: 'share-gist',
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.ios_share_outlined),
-                    title: Text('Share a Gist'),
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'collection',
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.bookmark_border),
-                    title: Text('Shared Collection'),
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'games',
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.sports_esports_outlined),
-                    title: Text('Games'),
-                  ),
-                ),
-                const PopupMenuDivider(),
                 if (peer != null)
                   const PopupMenuItem(
                     value: 'profile',
@@ -1564,11 +1623,17 @@ class _ConversationState extends ConsumerState<_Conversation> {
                             ),
                           )
                         : displayed.isEmpty && !sending && !unsent
-                        ? const Center(
+                        ? Center(
                             child: SingleChildScrollView(
                               child: BrandState(
                                 'No messages yet',
-                                'Write a message below and tap Send to start the conversation.',
+                                'Send a message or pick a topic to get talking.',
+                                icon: Icons.forum_outlined,
+                                action: BrandButton(
+                                  'Explore chat tools',
+                                  icon: Icons.auto_awesome_outlined,
+                                  onPressed: _openChatTools,
+                                ),
                               ),
                             ),
                           )
@@ -1592,7 +1657,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                   peerDelivered: 0,
                                   status: sending ? 'Sending...' : 'Not sent',
                                 ),
-                              for (final message in displayed)
+                              for (final (index, message)
+                                  in displayed.indexed) ...[
                                 _MessageBubble(
                                   message,
                                   key: ValueKey(message['id']),
@@ -1641,6 +1707,33 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                   peerRead: peerRead,
                                   peerDelivered: peerDelivered,
                                 ),
+                                if (_chatDate(message['created_at'])
+                                    case final date?
+                                    when index + 1 == displayed.length ||
+                                        !DateUtils.isSameDay(
+                                          date,
+                                          _chatDate(
+                                            displayed[index + 1]['created_at'],
+                                          ),
+                                        ))
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      bottom: 16,
+                                      top: 6,
+                                    ),
+                                    child: Center(
+                                      child: BrandChip(
+                                        DateUtils.isSameDay(
+                                              date,
+                                              DateTime.now(),
+                                            )
+                                            ? 'Today'
+                                            : MaterialLocalizations.of(context)
+                                                  .formatMediumDate(date),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                               if (loadingOlder)
                                 const LinearProgressIndicator(
                                   semanticsLabel: 'Loading older messages',
@@ -1891,10 +1984,28 @@ class _MessageBubble extends StatelessWidget {
                 if (!deleted && message['activity'] == 'gist')
                   SharedGistCard(message['gist'] as Json?, onSave: onSaveGist),
                 if (!deleted && message['activity'] == 'topic')
-                  const BrandChip('Conversation starter'),
-                if (message['activity'] != 'gist' ||
-                    deleted ||
-                    (message['body'] as String? ?? '').isNotEmpty)
+                  _ActivityBubble(
+                    icon: Icons.lightbulb_outline,
+                    label: 'Conversation starter',
+                    title: message['body'] as String? ?? '',
+                    action: onReply,
+                    actionLabel: 'Reply',
+                  ),
+                if (!deleted && message['activity'] == 'game')
+                  _ActivityBubble(
+                    icon: Icons.sports_esports_outlined,
+                    label: 'Game invitation',
+                    title: (message['body'] as String? ?? '').replaceFirst(
+                      'Game invitation: ',
+                      '',
+                    ),
+                    action: onOpenGame,
+                    actionLabel: 'Open games',
+                  ),
+                if (deleted ||
+                    (!['topic', 'game'].contains(message['activity']) &&
+                        (message['activity'] != 'gist' ||
+                            (message['body'] as String? ?? '').isNotEmpty)))
                   DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: own
@@ -1958,11 +2069,6 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (!deleted && onOpenGame != null)
-                  TextButton(
-                    onPressed: onOpenGame,
-                    child: const Text('Open games'),
-                  ),
                 if (onReport != null)
                   TextButton(onPressed: onReport, child: const Text('Report')),
               ],
@@ -1972,6 +2078,49 @@ class _MessageBubble extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ActivityBubble extends StatelessWidget {
+  const _ActivityBubble({
+    required this.icon,
+    required this.label,
+    required this.title,
+    required this.action,
+    required this.actionLabel,
+  });
+  final IconData icon;
+  final String label, title, actionLabel;
+  final VoidCallback? action;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(colors: [Brand.blush, Brand.lavender]),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: Brand.border),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: Brand.actionInk),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(label, style: Theme.of(context).textTheme.labelLarge),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        if (action != null)
+          TextButton(onPressed: action, child: Text(actionLabel)),
+      ],
+    ),
+  );
 }
 
 class _SwipeReply extends StatefulWidget {

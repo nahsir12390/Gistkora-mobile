@@ -491,24 +491,27 @@ void main() {
     },
   );
 
-  testWidgets('reply submits and reconciles server reply count', (
+  testWidgets('comment reply submits its parent and reconciles the count', (
     tester,
   ) async {
     var posted = false;
     Json? changed;
     final repo = _Repository((path, method, body, _) {
       if (path == 'posts/1/comments' && method == 'POST') {
-        expect(body, {'body': 'A reply'});
+        expect(body, {'body': 'A reply', 'reply_to_comment_id': 12});
         posted = true;
         return {};
       }
       if (path == 'posts/1/comments') {
         return {
-          'items': posted
-              ? [
-                  {'id': 13, 'body': 'A reply', 'is_owner': true},
-                ]
-              : [],
+          'items': [
+            if (posted) {'id': 13, 'body': 'A reply', 'is_owner': true},
+            {
+              'id': 12,
+              'body': 'Original comment',
+              'author': {'display_name': 'Ada'},
+            },
+          ],
         };
       }
       return {'id': 1, 'comment_count': 1};
@@ -518,6 +521,10 @@ void main() {
       repo,
       GistDetails(const {'id': 1}, const {}, (post) => changed = post),
     );
+    await tester.ensureVisible(find.text('Reply to comment'));
+    await tester.tap(find.text('Reply to comment'));
+    await tester.pumpAndSettle();
+    expect(find.text('Replying to Ada'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'A reply');
     await tester.tap(find.text('Reply'));
     await tester.pumpAndSettle();
