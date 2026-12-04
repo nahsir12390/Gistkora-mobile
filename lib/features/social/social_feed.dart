@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/brand.dart';
 import '../auth/session.dart';
+import '../messaging/chat_gists.dart';
 import 'gist_composer.dart';
 import 'profiles.dart';
 import 'social_api.dart';
@@ -574,6 +575,22 @@ class _GistCardState extends ConsumerState<GistCard> {
                   '${_post['comment_count'] ?? 0} ${_post['comment_count'] == 1 ? 'reply' : 'replies'}',
                 ),
               ),
+              if (_post['visibility'] != 'private' &&
+                  ref
+                          .watch(sessionProvider)
+                          .value
+                          ?.capabilities['private_chat'] ==
+                      true)
+                TextButton.icon(
+                  onPressed: () {
+                    final owner = ref.read(sessionProvider).value;
+                    if (owner != null) {
+                      openShareGist(context, owner, post: _post);
+                    }
+                  },
+                  icon: const Icon(Icons.send_outlined),
+                  label: const Text('Share to chat'),
+                ),
             ],
           ),
         ],

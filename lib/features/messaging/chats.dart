@@ -13,6 +13,9 @@ import '../../design/brand.dart';
 import '../auth/session.dart';
 import '../social/profiles.dart' show openConnectionProfile;
 import '../social/social_api.dart';
+import 'chat_activities.dart';
+import 'chat_gists.dart';
+import 'chat_games.dart';
 import 'chat_realtime.dart';
 import 'voice_notes.dart';
 
@@ -1164,6 +1167,44 @@ class _ConversationState extends ConsumerState<_Conversation> {
     }
   }
 
+  Future<void> _reportMessage(int id) async {
+    final reason = await reportReason(context);
+    if (!mounted || !_currentAccount || _revoked || reason == null) return;
+    try {
+      await _repository.accountData(
+        '$_path/messages/$id/report',
+        method: 'POST',
+        body: {'reason': reason},
+        cancel: _cancel,
+      );
+      if (mounted && _currentAccount) {
+        socialMessage(context, 'Report submitted');
+      }
+    } catch (error) {
+      if (mounted && _currentAccount) {
+        socialMessage(context, socialError(error));
+      }
+    }
+  }
+
+  Future<void> _saveSharedGist(int message) async {
+    if (!_currentAccount || _revoked) return;
+    try {
+      await _repository.accountData(
+        '$_path/saved-gists/messages/$message',
+        method: 'PUT',
+        cancel: _cancel,
+      );
+      if (mounted && _currentAccount) {
+        socialMessage(context, 'Saved to Shared Collection');
+      }
+    } catch (error) {
+      if (mounted && _currentAccount) {
+        socialMessage(context, socialError(error));
+      }
+    }
+  }
+
   Future<void> _deleteConversation(int through) async {
     if (_sending || _savingPreference || !await _confirmDeleteChat(context)) {
       return;
@@ -1365,7 +1406,36 @@ class _ConversationState extends ConsumerState<_Conversation> {
               tooltip: 'Chat options',
               enabled: !_savingPreference,
               onSelected: (field) async {
-                if (field == 'profile' && peer != null) {
+                if (field == 'topics') {
+                  final message = await openConversationTopics(
+                    context,
+                    conversation: widget.id,
+                    owner: widget.owner,
+                  );
+                  if (!mounted ||
+                      message == null ||
+                      !_currentAccount ||
+                      _revoked) {
+                    return;
+                  }
+                  final id = recordId(message['id']);
+                  if (id != null) setState(() => _recentlySent[id] = message);
+                  _showNewest();
+                  _refresh();
+                } else if (field == 'share-gist') {
+                  await openShareGist(
+                    context,
+                    widget.owner,
+                    conversation: widget.id,
+                  );
+                  if (mounted) _refresh();
+                } else if (field == 'games') {
+                  await openChatGames(context, widget.owner, widget.id);
+                  if (mounted) _refresh();
+                } else if (field == 'collection') {
+                  await openSharedCollection(context, widget.owner, widget.id);
+                  if (mounted) _refresh();
+                } else if (field == 'profile' && peer != null) {
                   await openConnectionProfile(context, peer);
                 } else if (field == 'delete') {
                   await _deleteConversation(
@@ -1376,6 +1446,40 @@ class _ConversationState extends ConsumerState<_Conversation> {
                 }
               },
               itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'topics',
+                  // Keep the activity controls grouped ahead of chat management.
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.lightbulb_outline),
+                    title: Text('Give Us a Topic'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'share-gist',
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.ios_share_outlined),
+                    title: Text('Share a Gist'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'collection',
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.bookmark_border),
+                    title: Text('Shared Collection'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'games',
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.sports_esports_outlined),
+                    title: Text('Games'),
+                  ),
+                ),
+                const PopupMenuDivider(),
                 if (peer != null)
                   const PopupMenuItem(
                     value: 'profile',
@@ -1469,6 +1573,28 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                 _MessageBubble(
                                   message,
                                   key: ValueKey(message['id']),
+                                  onSaveGist: message['gist'] is Json
+                                      ? () => _saveSharedGist(
+                                          recordId(message['id'])!,
+                                        )
+                                      : null,
+                                  onOpenGame: message['activity'] == 'game'
+                                      ? () => openChatGames(
+                                          context,
+                                          widget.owner,
+                                          widget.id,
+                                        )
+                                      : null,
+                                  onReport:
+                                      message['activity'] != null &&
+                                          recordId(message['sender_id']) ==
+                                              peer &&
+                                          peer != null &&
+                                          message['deleted'] != true
+                                      ? () => _reportMessage(
+                                          recordId(message['id'])!,
+                                        )
+                                      : null,
                                   onVoiceActive: (active) {
                                     final id = recordId(message['id']);
                                     if (id == null) return;
@@ -1695,6 +1821,9 @@ class _MessageBubble extends StatelessWidget {
     required this.peerRead,
     required this.peerDelivered,
     this.status,
+    this.onSaveGist,
+    this.onOpenGame,
+    this.onReport,
   });
   final Json message;
   final bool own;
@@ -1702,6 +1831,9 @@ class _MessageBubble extends StatelessWidget {
   final String? status, peerName;
   final int? peerId;
   final VoidCallback? onReply;
+  final VoidCallback? onSaveGist;
+  final VoidCallback? onOpenGame;
+  final VoidCallback? onReport;
   final ValueChanged<bool>? onVoiceActive;
   final Future<Uint8List> Function(String, CancelToken)? loadAudio;
 
@@ -1733,52 +1865,59 @@ class _MessageBubble extends StatelessWidget {
               children: [
                 if (message['reply_to'] case final Json reply when !deleted)
                   _ReplyQuote(reply: reply, peerId: peerId, peerName: peerName),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: own
-                        ? const LinearGradient(
-                            colors: [Color(0xffbd3a4c), Color(0xffa62e52)],
-                          )
-                        : null,
-                    color: own ? null : Colors.white,
-                    border: own ? null : Border.all(color: _chatBorder),
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(17),
-                      topRight: const Radius.circular(17),
-                      bottomLeft: Radius.circular(own ? 17 : 5),
-                      bottomRight: Radius.circular(own ? 5 : 17),
+                if (!deleted && message['activity'] == 'gist')
+                  SharedGistCard(message['gist'] as Json?, onSave: onSaveGist),
+                if (!deleted && message['activity'] == 'topic')
+                  const BrandChip('Conversation starter'),
+                if (message['activity'] != 'gist' ||
+                    deleted ||
+                    (message['body'] as String? ?? '').isNotEmpty)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: own
+                          ? const LinearGradient(
+                              colors: [Color(0xffbd3a4c), Color(0xffa62e52)],
+                            )
+                          : null,
+                      color: own ? null : Colors.white,
+                      border: own ? null : Border.all(color: _chatBorder),
+                      borderRadius: BorderRadius.only(
+                        topLeft: const Radius.circular(17),
+                        topRight: const Radius.circular(17),
+                        bottomLeft: Radius.circular(own ? 17 : 5),
+                        bottomRight: Radius.circular(own ? 5 : 17),
+                      ),
                     ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child:
-                        !deleted &&
-                            path is String &&
-                            duration != null &&
-                            loadAudio != null
-                        ? VoicePlayback(
-                            duration: Duration(milliseconds: duration),
-                            color: own ? Colors.white : Brand.plum,
-                            load: (cancel) => loadAudio!(path, cancel),
-                            onActive: onVoiceActive,
-                          )
-                        : Text(
-                            deleted
-                                ? 'Message removed'
-                                : (message['body'] as String? ??
-                                      (message['type'] == 'voice'
-                                          ? 'Voice note unavailable'
-                                          : 'Media message')),
-                            style: TextStyle(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child:
+                          !deleted &&
+                              path is String &&
+                              duration != null &&
+                              loadAudio != null
+                          ? VoicePlayback(
+                              duration: Duration(milliseconds: duration),
                               color: own ? Colors.white : Brand.plum,
-                              height: 1.5,
+                              load: (cancel) => loadAudio!(path, cancel),
+                              onActive: onVoiceActive,
+                            )
+                          : Text(
+                              deleted
+                                  ? 'Message removed'
+                                  : (message['body'] as String? ??
+                                        (message['type'] == 'voice'
+                                            ? 'Voice note unavailable'
+                                            : 'Media message')),
+                              style: TextStyle(
+                                color: own ? Colors.white : Brand.plum,
+                                height: 1.5,
+                              ),
                             ),
-                          ),
+                    ),
                   ),
-                ),
                 if (time != null || (own && !deleted))
                   Padding(
                     padding: const EdgeInsets.only(top: 4, left: 3, right: 3),
@@ -1796,6 +1935,13 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (!deleted && onOpenGame != null)
+                  TextButton(
+                    onPressed: onOpenGame,
+                    child: const Text('Open games'),
+                  ),
+                if (onReport != null)
+                  TextButton(onPressed: onReport, child: const Text('Report')),
               ],
             ),
           ),
