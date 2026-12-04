@@ -106,12 +106,15 @@ String _peerName(Json chat) =>
 Future<void> openExistingChat(
   BuildContext context,
   WidgetRef ref,
-  int id,
-) async {
+  int id, {
+  int? invitation,
+}) async {
   final session = ref.read(sessionProvider);
   if (session.isLoading || session.hasError || !canChat(session.value)) return;
   await Navigator.of(context).push<void>(
-    MaterialPageRoute(builder: (_) => _Conversation(id, session.value!)),
+    MaterialPageRoute(
+      builder: (_) => _Conversation(id, session.value!, invitation: invitation),
+    ),
   );
 }
 
@@ -706,7 +709,8 @@ class _InboxTile extends StatelessWidget {
 }
 
 class _Conversation extends ConsumerStatefulWidget {
-  const _Conversation(this.id, this.owner);
+  const _Conversation(this.id, this.owner, {this.invitation});
+  final int? invitation;
   final int id;
   final AccountSession owner;
 
@@ -715,6 +719,7 @@ class _Conversation extends ConsumerStatefulWidget {
 }
 
 class _ConversationState extends ConsumerState<_Conversation> {
+  bool _openedInvitation = false;
   final _draft = TextEditingController();
   final _composerFocus = FocusNode();
   Json? _reply, _pendingReply;
@@ -1300,6 +1305,24 @@ class _ConversationState extends ConsumerState<_Conversation> {
         .where((error) => [401, 403, 404].contains(error.status))
         .firstOrNull;
     final error = summary.error ?? history.error ?? olderRevocation;
+    if (ready && !_openedInvitation && widget.invitation != null) {
+      _openedInvitation = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _currentAccount &&
+            !_revoked &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(
+            openChatGames(
+              context,
+              widget.owner,
+              widget.id,
+              invitation: widget.invitation,
+            ),
+          );
+        }
+      });
+    }
     final revoked =
         error is ApiFailure && [401, 403, 404].contains(error.status);
     if (revoked) {

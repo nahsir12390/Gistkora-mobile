@@ -51,6 +51,49 @@ final androidPushPlatform = Provider<AndroidPushPlatform>(
   (_) => _FirebasePushPlatform(),
 );
 
+typedef PushNotice = ({int id, bool foreground});
+
+final androidPushNotices = StreamProvider.autoDispose<PushNotice>((ref) {
+  if (!_available(ref.watch(sessionProvider))) return const Stream.empty();
+  final controller = StreamController<PushNotice>();
+  StreamSubscription<RemoteMessage>? opened;
+  StreamSubscription<RemoteMessage>? received;
+  void emit(RemoteMessage? message, {required bool foreground}) {
+    if (controller.isClosed || message?.data['action'] != 'open_notification') {
+      return;
+    }
+    final id = recordId(message?.data['notice_id']);
+    if (id != null && id > 0) controller.add((id: id, foreground: foreground));
+  }
+
+  Future<void> connect() async {
+    try {
+      if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+      if (controller.isClosed) return;
+      opened = FirebaseMessaging.onMessageOpenedApp.listen(
+        (message) => emit(message, foreground: false),
+      );
+      received = FirebaseMessaging.onMessage.listen(
+        (message) => emit(message, foreground: true),
+      );
+      emit(
+        await FirebaseMessaging.instance.getInitialMessage(),
+        foreground: false,
+      );
+    } catch (_) {
+      // The notification inbox remains available when Firebase is unavailable.
+    }
+  }
+
+  ref.onDispose(() {
+    unawaited(opened?.cancel());
+    unawaited(received?.cancel());
+    unawaited(controller.close());
+  });
+  unawaited(connect());
+  return controller.stream;
+});
+
 bool _available(AsyncValue<AccountSession?> session) =>
     !kIsWeb &&
     defaultTargetPlatform == TargetPlatform.android &&

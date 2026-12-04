@@ -42,6 +42,46 @@ final _notices = FutureProvider.autoDispose.family<Json, (String, String?)>((
 final _unread = _notices(('/unread-count', null));
 final _firstPage = _notices(('', null));
 
+Future<void> _openNoticeDestination(
+  BuildContext context,
+  WidgetRef ref,
+  Json notice,
+) async {
+  final path = notice['path'];
+  if (path is! String) return;
+  switch (notice['category']) {
+    case 'private_message' || 'voice_note':
+      final id = RegExp(r'^/api/v1/conversations/([1-9][0-9]{0,17})/messages$')
+          .firstMatch(path)
+          ?.group(1);
+      if (id != null) {
+        await openExistingChat(
+          context,
+          ref,
+          int.parse(id),
+          invitation: recordId(notice['game_id']),
+        );
+      }
+    case 'connection_request'
+        when path == '/api/v1/me/connections?status=pending':
+    case 'connection_accepted' when path == '/api/v1/me/connections':
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => NetworkLists(
+            initialTab: notice['category'] == 'connection_request' ? 0 : 1,
+          ),
+        ),
+      );
+    default:
+      final owner = ref.read(sessionProvider).value;
+      if (owner != null) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => NotificationInbox(owner)),
+        );
+      }
+  }
+}
+
 class NotificationBell extends ConsumerStatefulWidget {
   const NotificationBell({super.key});
 
@@ -50,6 +90,7 @@ class NotificationBell extends ConsumerStatefulWidget {
 }
 
 class _NotificationBellState extends ConsumerState<NotificationBell> {
+  CancelToken? _opening;
   late final Timer _poll;
   late final AppLifecycleListener _lifecycle;
   AccountSession? _owner;
@@ -111,6 +152,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
 
   @override
   void dispose() {
+    _opening?.cancel();
     _poll.cancel();
     _lifecycle.dispose();
     super.dispose();
@@ -120,11 +162,31 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
     if (!identical(_owner, session.value)) {
+      _opening?.cancel();
+      _opening = null;
       _owner = session.value;
       _lastUnread = null;
       _queuedRefresh = false;
     }
     if (!_available(session)) return const SizedBox.shrink();
+    ref.listen(androidPushNotices, (_, next) {
+      final notice = next.asData?.value;
+      final owner = session.value;
+      if (notice == null || owner == null) return;
+      if (notice.foreground) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('You have a new notification.'),
+            action: SnackBarAction(
+              label: 'Open',
+              onPressed: () => _openPush(notice.id, owner),
+            ),
+          ),
+        );
+      } else {
+        unawaited(_openPush(notice.id, owner));
+      }
+    });
     ref.listen(_unread, (_, next) => _countChanged(next));
     ref.listen(chatChanges, (_, next) {
       if (next.hasValue &&
@@ -153,6 +215,34 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
         if (mounted) _refresh();
       },
     );
+  }
+
+  Future<void> _openPush(int id, AccountSession owner) async {
+    bool current() =>
+        mounted &&
+        identical(ref.read(sessionProvider).value, owner) &&
+        _available(ref.read(sessionProvider));
+    if (!current()) return;
+    _opening?.cancel();
+    final cancel = _opening = CancelToken();
+    try {
+      final notice = await ref
+          .read(authRepositoryProvider)
+          .accountData(
+            'me/notifications/$id/read',
+            method: 'PUT',
+            cancel: cancel,
+          );
+      if (!mounted || !current() || cancel.isCancelled) return;
+      ref.invalidate(_unread);
+      await _openNoticeDestination(context, ref, notice);
+    } catch (_) {
+      if (mounted && current() && !cancel.isCancelled) {
+        socialMessage(context, 'This notification is no longer available.');
+      }
+    } finally {
+      if (identical(_opening, cancel)) _opening = null;
+    }
   }
 }
 
@@ -257,7 +347,7 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
         }
       });
       ref.invalidate(_unread);
-      if (id != null) await _openDestination(notice);
+      if (id != null) await _openNoticeDestination(context, ref, notice);
     } catch (error) {
       if (!mounted || !_current) return;
       if (error is ApiFailure && error.status == 404) {
@@ -272,28 +362,6 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
       socialMessage(context, socialError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _openDestination(Json notice) async {
-    final path = notice['path'];
-    if (path is! String) return;
-    switch (notice['category']) {
-      case 'private_message' || 'voice_note':
-        final id = RegExp(
-          r'^/api/v1/conversations/([1-9][0-9]{0,17})/messages$',
-        ).firstMatch(path)?.group(1);
-        if (id != null) await openExistingChat(context, ref, int.parse(id));
-      case 'connection_request'
-          when path == '/api/v1/me/connections?status=pending':
-      case 'connection_accepted' when path == '/api/v1/me/connections':
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => NetworkLists(
-              initialTab: notice['category'] == 'connection_request' ? 0 : 1,
-            ),
-          ),
-        );
     }
   }
 

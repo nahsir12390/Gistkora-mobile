@@ -14,16 +14,20 @@ import 'chat_realtime.dart';
 Future<void> openChatGames(
   BuildContext context,
   AccountSession owner,
-  int conversation,
-) => Navigator.push<void>(
+  int conversation, {
+  int? invitation,
+}) => Navigator.push<void>(
   context,
-  MaterialPageRoute(builder: (_) => _ChatGames(owner, conversation)),
+  MaterialPageRoute(
+    builder: (_) => _ChatGames(owner, conversation, invitation),
+  ),
 );
 
 class _ChatGames extends ConsumerStatefulWidget {
-  const _ChatGames(this.owner, this.conversation);
+  const _ChatGames(this.owner, this.conversation, this.invitation);
   final AccountSession owner;
   final int conversation;
+  final int? invitation;
 
   @override
   ConsumerState<_ChatGames> createState() => _ChatGamesState();
@@ -135,6 +139,10 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
     });
     final resource = ref.watch(provider);
     final game = resource.value?['game'] as Json?;
+    final expired =
+        widget.invitation != null &&
+        resource.hasValue &&
+        recordId(game?['id']) != widget.invitation;
     final formRound = '${game?['id']}:${game?['round']}';
     if (_formRound != formRound) {
       _formRound = formRound;
@@ -171,6 +179,11 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
             )
           : resource.isLoading && !resource.hasValue
           ? const SingleChildScrollView(child: BrandSkeleton())
+          : expired
+          ? const BrandState(
+              'Invitation unavailable',
+              'This invitation has expired. Return to the conversation to open current games.',
+            )
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
