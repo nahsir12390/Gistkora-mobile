@@ -63,6 +63,62 @@ Future<void> _launch(WidgetTester tester, _Repository repo, Widget page) async {
 }
 
 void main() {
+  testWidgets('Home composer fits narrow screens with large text', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repo = _Repository((_, _, _, _) => {'items': []});
+    await _launch(
+      tester,
+      repo,
+      const MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(1.5)),
+        child: SocialFeed(),
+      ),
+    );
+    expect(find.text('Photo'), findsOneWidget);
+    expect(find.text('Share a gist'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('people search ignores stale results and clears the query', (
+    tester,
+  ) async {
+    final stale = Completer<Json>();
+    final repo = _Repository((path, _, _, query) {
+      expect(path, 'people');
+      return switch (query?['search']) {
+        'old' => stale.future,
+        '@campus' => {
+          'items': [
+            {'username': 'campus_reader', 'display_name': 'Amina Reader'},
+          ],
+        },
+        _ => {'items': []},
+      };
+    });
+    await _launch(tester, repo, const PeoplePage());
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'old');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.enterText(field, '@campus');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    stale.complete({
+      'items': [
+        {'username': 'old_result', 'display_name': 'Old result'},
+      ],
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('@campus_reader'), findsOneWidget);
+    expect(find.text('Old result'), findsNothing);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.text('No people to show yet'), findsOneWidget);
+  });
+
   testWidgets('match management can end a match without exposing a peer', (
     tester,
   ) async {
@@ -468,6 +524,73 @@ void main() {
     expect(find.text('A reply'), findsOneWidget);
     expect(changed?['comment_count'], 1);
   });
+
+  testWidgets('Home request badge opens incoming requests directly', (
+    tester,
+  ) async {
+    final repo = _Repository((path, method, _, _) {
+      if (path == 'me/network-summary') return {'incoming_requests': 1};
+      return {
+        'items': [
+          {'user_id': 12, 'display_name': 'Ada', 'direction': 'incoming'},
+          {'user_id': 13, 'display_name': 'Bayo', 'direction': 'outgoing'},
+        ],
+      };
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(repo),
+          sessionProvider.overrideWith(
+            (_) async => const AccountSession(false, true, 'verified', {
+              'adult_social': true,
+            }),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: ConnectionRequestsButton()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Connection requests, 1 pending'));
+    await tester.pumpAndSettle();
+    expect(find.text('Received'), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
+    expect(find.text('Ada'), findsOneWidget);
+    expect(find.text('Accept'), findsOneWidget);
+    expect(find.text('Cancel request'), findsOneWidget);
+    expect(find.text('Network and safety'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'a connection with no public username opens its private profile page',
+    (tester) async {
+      final repo = _Repository((path, method, _, _) {
+        if (path == 'me/connections/12/profile') {
+          return {'visibility': 'private'};
+        }
+        if (path == 'me/connections') {
+          return {
+            'items': [
+              {'user_id': 12, 'direction': 'incoming'},
+            ],
+          };
+        }
+        return {};
+      });
+      await _launch(tester, repo, const NetworkLists(initialTab: 1));
+      await tester.tap(find.text('Private profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Profile'), findsOneWidget);
+      expect(
+        find.text('This member keeps their profile details private.'),
+        findsOneWidget,
+      );
+      expect(find.text('Profile unavailable'), findsNothing);
+    },
+  );
 
   testWidgets('incoming requests send explicit accept and decline actions', (
     tester,

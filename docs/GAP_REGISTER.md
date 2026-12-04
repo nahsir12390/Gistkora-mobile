@@ -69,4 +69,14 @@ Next batch: GK-053, GK-033, GK-031; add dedicated network summary coverage. Prio
 | GK-054 | Implemented, device acceptance pending | Likes and matches have context-authorized dating photo URLs. DatingMatchingTest checks loss of access after pause and unmatch. The Galaxy verified a match photo and its removal after pause. The Likes photo remains automation-verified. |
 | GK-055 | Partial | Dating refreshes on resume and local relationship updates. A remote change during continuous foreground viewing becomes visible on the next refresh. |
 | GK-056 | Open | The Galaxy run verified two logins and a mutual match. Unmatch, post-match reporting and refresh-based photo revocation verified. Fresh request, acceptance, block and the outgoing-like photo screen need a disposable pair for physical checks. |
-| GK-057 | Open | The Home feed composer row overflowed at 1.4x text in a 450 logical-pixel widget test. Dating-specific tests and the live match card are tracked separately. |
+| GK-057 | Verified in automation | The Home composer actions stack when they do not fit. A widget test verifies both actions at a 280 logical-pixel width with 1.5x text. |
+
+## Chat gaps reviewed December 4, 2026
+
+| ID | Gap | Current status | Evidence or remaining work |
+|---|---|---|---|
+| GK-058 | Background phone alerts on staging | Verified on Galaxy | Render startup commit 533fce8 gave the worker access to the Firebase service-account file. The user confirmed background notifications worked on December 4, 2026. Worker monitoring and dispatch recovery are tracked separately in GK-025 and GK-016. |
+| GK-059 | Older chat history interrupts the conversation | Partial | Flutter appends older cursor pages to the timeline and keeps the composer enabled. Regression coverage verifies an older-page failure can be retried with recent messages still visible. Physical scroll and keyboard checks are pending. |
+| GK-060 | Drafts and pending sends are held in memory | Partial | Text drafts and failed text sends use secure storage scoped to backend, account and chat. Widget coverage verifies restoration, account isolation and idempotent retry. Voice recordings still use memory. |
+| GK-061 | Reply gestures on the Galaxy | Partial | Reply selection, cancellation, and retry are covered in widget tests. Physical keyboard, gesture discoverability, and screen reader behavior need device acceptance. |
+| GK-062 | A retried chat deletion can hide newer messages | Verified in automation | Flutter submits the last displayed message ID. Laravel advances only the requesting participant's history marker and preserves messages received after the confirmation boundary. |

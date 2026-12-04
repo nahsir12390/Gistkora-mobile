@@ -17,6 +17,8 @@ class _NoticesRepository extends AuthRepository {
   final requests = <String>[];
   bool read = false;
   int count = 1;
+  int incoming = 0;
+  bool empty = false;
   final row = <String, dynamic>{
     'id': 6,
     'category': 'connection_request',
@@ -40,9 +42,10 @@ class _NoticesRepository extends AuthRepository {
       read = true;
       return row;
     }
+    if (path == 'me/network-summary') return {'incoming_requests': incoming};
     if (path == 'me/notifications') {
       return {
-        'items': [row],
+        'items': [if (!empty) row],
       };
     }
     return {'items': []};
@@ -63,6 +66,7 @@ Future<void> _showBell(
         sessionProvider.overrideWith(
           (_) async => AccountSession(false, true, 'verified', {
             'in_app_notifications': enabled,
+            'adult_social': enabled,
           }),
         ),
       ],
@@ -111,6 +115,24 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'the bell shows pending requests even without a notification row',
+    (tester) async {
+      final repo = _NoticesRepository()
+        ..empty = true
+        ..incoming = 2;
+      await _showBell(tester, repo, enabled: true);
+      await tester.tap(find.byTooltip('Notifications, 1 unread'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 requests waiting for you'), findsOneWidget);
+      await tester.tap(find.text('2 requests waiting for you'));
+      await tester.pumpAndSettle();
+      expect(find.text('Connection requests'), findsOneWidget);
+      expect(repo.requests, contains('GET me/connections?status=pending'));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('disabled notifications make no requests', (tester) async {
     final repo = _NoticesRepository();
     await _showBell(tester, repo, enabled: false);
@@ -128,7 +150,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('New connection request'));
       await tester.pumpAndSettle();
-      expect(find.text('Network and safety'), findsOneWidget);
+      expect(find.text('Received'), findsNothing);
+      expect(find.text('No connection requests'), findsOneWidget);
       expect(repo.requests, contains('PUT me/notifications/6/read'));
       expect(repo.requests, contains('GET me/connections?status=pending'));
       await tester.pageBack();

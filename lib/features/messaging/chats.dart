@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network.dart';
 import '../../design/brand.dart';
 import '../auth/session.dart';
+import '../social/profiles.dart' show openConnectionProfile;
 import '../social/social_api.dart';
 import 'chat_realtime.dart';
 import 'voice_notes.dart';
@@ -17,6 +20,34 @@ bool canChat(AccountSession? session) =>
     session != null &&
     !session.restricted &&
     session.capabilities['private_chat'] == true;
+
+String _chatDraftKey(int account, int conversation) {
+  const origin = String.fromEnvironment('API_BASE_URL', defaultValue: 'local');
+  final scope = base64Url.encode(utf8.encode(origin));
+  return 'gistkora_chat_${scope}_${account}_$conversation';
+}
+
+Future<bool> _confirmDeleteChat(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete chat for me?'),
+        content: const Text(
+          'Your current history will be removed from your account. The other person keeps their copy, and new messages can still arrive.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete for me'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 final _chatPage = FutureProvider.autoDispose
     .family<Json, (String, String?, bool)>((ref, key) async {
@@ -191,6 +222,8 @@ class ChatsPage extends ConsumerStatefulWidget {
 class _ChatsPageState extends ConsumerState<ChatsPage> {
   String? _cursor;
   bool _archived = false;
+  ({int id, bool muted, int lastMessageId})? _selected;
+  CancelToken? _selectionAction;
   AccountSession? _owner;
   late final Timer _inboxPoll;
   late final AppLifecycleListener _inboxLifecycle;
@@ -220,9 +253,75 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
 
   @override
   void dispose() {
+    _selectionAction?.cancel();
     _inboxLifecycle.dispose();
     _inboxPoll.cancel();
     super.dispose();
+  }
+
+  Future<void> _changeSelectedChat({
+    bool archive = false,
+    bool remove = false,
+  }) async {
+    final selected = _selected;
+    if (selected == null || _selectionAction != null) return;
+    if (remove && !await _confirmDeleteChat(context)) return;
+    if (!mounted || _selected != selected || _selectionAction != null) return;
+    final token = CancelToken();
+    final archived = _archived;
+    final cursor = _cursor;
+    final value = archive ? !archived : !selected.muted;
+    final verb = archive ? 'archive' : 'mute';
+    final field = archive ? 'archived' : 'muted';
+    setState(() => _selectionAction = token);
+    try {
+      final repo = ref.read(authRepositoryProvider);
+      await repo.accountData(
+        remove
+            ? 'conversations/${selected.id}'
+            : 'conversations/${selected.id}/$verb',
+        method: remove ? 'DELETE' : 'PUT',
+        body: remove
+            ? {'through_message_id': selected.lastMessageId}
+            : {field: value},
+        cancel: token,
+      );
+      if (!mounted || token.isCancelled) return;
+      if (remove) {
+        try {
+          final account = await repo.accountData('me', cancel: token);
+          if ((token.isCancelled ? null : recordId(account['id']))
+              case final int id) {
+            final key = _chatDraftKey(id, selected.id);
+            await _ConversationState._draftWrites[key];
+            await repo.storage.delete(key: key);
+          }
+        } catch (_) {
+          // A local draft cleanup failure does not undo server-side removal.
+        }
+      }
+      if (!mounted || token.isCancelled) return;
+      setState(() => _selected = null);
+      ref.invalidate(_chatPage(('me/conversations', cursor, archived)));
+      ref.invalidate(_chatPage(('me/conversations', null, !archived)));
+      ref.invalidate(_chatPage(('conversations/${selected.id}', null, false)));
+      socialMessage(
+        context,
+        remove
+            ? 'Chat deleted for you'
+            : archive
+            ? (value ? 'Chat archived' : 'Chat moved to inbox')
+            : (value ? 'Chat muted' : 'Chat unmuted'),
+      );
+    } catch (error) {
+      if (mounted && !token.isCancelled) {
+        socialMessage(context, socialError(error));
+      }
+    } finally {
+      if (mounted && identical(_selectionAction, token)) {
+        setState(() => _selectionAction = null);
+      }
+    }
   }
 
   @override
@@ -232,6 +331,9 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
       _owner = session.value;
       _cursor = null;
       _archived = false;
+      _selected = null;
+      _selectionAction?.cancel();
+      _selectionAction = null;
     }
     final provider = _chatPage(('me/conversations', _cursor, _archived));
     final allowed =
@@ -248,10 +350,55 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
       });
     }
     return Scaffold(
+      backgroundColor: Brand.cream,
       appBar: AppBar(
-        title: const Text('Chats'),
+        leading: _selected == null
+            ? null
+            : IconButton(
+                tooltip: 'Clear selection',
+                onPressed: _selectionAction == null
+                    ? () => setState(() => _selected = null)
+                    : null,
+                icon: const Icon(Icons.close),
+              ),
+        title: Text(_selected == null ? 'Chats' : '1 selected'),
         actions: [
-          if (allowed)
+          if ((allowed ? _selected : null) case final selected?) ...[
+            IconButton(
+              tooltip: 'Delete chat',
+              onPressed: _selectionAction == null
+                  ? () => _changeSelectedChat(remove: true)
+                  : null,
+              icon: const Icon(Icons.delete_outline),
+            ),
+            IconButton(
+              tooltip: selected.muted ? 'Unmute chat' : 'Mute chat',
+              onPressed: _selectionAction == null
+                  ? () => _changeSelectedChat(archive: false)
+                  : null,
+              icon: Icon(
+                selected.muted
+                    ? Icons.notifications_active_outlined
+                    : Icons.notifications_off_outlined,
+              ),
+            ),
+            IconButton(
+              tooltip: _archived ? 'Move to inbox' : 'Archive chat',
+              onPressed: _selectionAction == null
+                  ? () => _changeSelectedChat(archive: true)
+                  : null,
+              icon: Icon(
+                _archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+              ),
+            ),
+          ],
+          if (allowed && _selected == null && widget.onOpenConnections != null)
+            IconButton(
+              tooltip: 'Start a chat',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: widget.onOpenConnections,
+            ),
+          if (allowed && _selected == null)
             IconButton(
               tooltip: 'Refresh chats',
               icon: const Icon(Icons.refresh),
@@ -270,14 +417,30 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: SegmentedButton<bool>(
                     segments: const [
-                      ButtonSegment(value: false, label: Text('Inbox')),
-                      ButtonSegment(value: true, label: Text('Archived')),
+                      ButtonSegment(
+                        value: false,
+                        icon: Icon(Icons.forum_outlined),
+                        label: Text('Inbox'),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        icon: Icon(Icons.archive_outlined),
+                        label: Text('Archived'),
+                      ),
                     ],
+                    style: SegmentedButton.styleFrom(
+                      selectedBackgroundColor: Brand.blush,
+                      selectedForegroundColor: Brand.plum,
+                      foregroundColor: Brand.plum,
+                      side: const BorderSide(color: Brand.border),
+                    ),
                     selected: {_archived},
                     showSelectedIcon: false,
                     onSelectionChanged: (selection) => setState(() {
+                      if (_selectionAction != null) return;
                       _archived = selection.first;
                       _cursor = null;
+                      _selected = null;
                     }),
                   ),
                 ),
@@ -323,38 +486,88 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
                               ),
                       );
                     }
-                    return ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        if (_cursor != null)
-                          TextButton(
-                            onPressed: () => setState(() => _cursor = null),
-                            child: const Text('Latest chats'),
-                          ),
-                        for (final chat in rows)
-                          if (recordId(chat['id']) case final int id)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: _InboxTile(
-                                chat: chat,
-                                onTap: () async {
-                                  await Navigator.of(context).push<void>(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          _Conversation(id, session.value!),
-                                    ),
-                                  );
-                                  if (mounted) ref.invalidate(provider);
-                                },
-                              ),
+                    return RefreshIndicator(
+                      onRefresh: () async {
+                        ref.invalidate(provider);
+                        try {
+                          await ref.read(provider.future);
+                        } catch (_) {
+                          // The inbox provider displays the refresh error.
+                        }
+                      },
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 14, left: 4),
+                            child: Text(
+                              _archived
+                                  ? 'Archived conversations'
+                                  : 'Conversations',
+                              style: Theme.of(context).textTheme.titleMedium,
                             ),
-                        if (data['next_cursor'] case final String next)
-                          BrandButton(
-                            'Older chats',
-                            secondary: true,
-                            onPressed: () => setState(() => _cursor = next),
                           ),
-                      ],
+                          if (_cursor != null)
+                            TextButton(
+                              onPressed: () => setState(() => _cursor = null),
+                              child: const Text('Latest chats'),
+                            ),
+                          for (final chat in rows)
+                            if (recordId(chat['id']) case final int id)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: _InboxTile(
+                                  chat: chat,
+                                  selected: _selected?.id == id,
+                                  onLongPress: () {
+                                    if (_selectionAction != null) return;
+                                    setState(
+                                      () => _selected = (
+                                        id: id,
+                                        muted: chat['muted'] == true,
+                                        lastMessageId:
+                                            recordId(chat['last_message_id']) ??
+                                            0,
+                                      ),
+                                    );
+                                  },
+                                  onTap: () async {
+                                    if (_selectionAction != null) return;
+                                    if (_selected != null) {
+                                      setState(
+                                        () => _selected = _selected?.id == id
+                                            ? null
+                                            : (
+                                                id: id,
+                                                muted: chat['muted'] == true,
+                                                lastMessageId:
+                                                    recordId(
+                                                      chat['last_message_id'],
+                                                    ) ??
+                                                    0,
+                                              ),
+                                      );
+                                      return;
+                                    }
+                                    await Navigator.of(context).push<void>(
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            _Conversation(id, session.value!),
+                                      ),
+                                    );
+                                    if (mounted) ref.invalidate(provider);
+                                  },
+                                ),
+                              ),
+                          if (data['next_cursor'] case final String next)
+                            BrandButton(
+                              'Older chats',
+                              secondary: true,
+                              onPressed: () => setState(() => _cursor = next),
+                            ),
+                        ],
+                      ),
                     );
                   },
                 ),
@@ -363,10 +576,17 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
 }
 
 class _InboxTile extends StatelessWidget {
-  const _InboxTile({required this.chat, required this.onTap});
+  const _InboxTile({
+    required this.chat,
+    required this.onTap,
+    required this.onLongPress,
+    required this.selected,
+  });
 
   final Json chat;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -380,7 +600,9 @@ class _InboxTile extends StatelessWidget {
         : MaterialLocalizations.of(context).formatShortDate(date);
     final theme = Theme.of(context).textTheme;
     return Material(
-      color: unread > 0 ? const Color(0xffffece9) : Colors.white,
+      color: selected
+          ? Brand.lavender
+          : (unread > 0 ? const Color(0xffffece9) : Colors.white),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(Brand.radius),
         side: const BorderSide(color: Brand.border),
@@ -388,11 +610,19 @@ class _InboxTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              _ChatAvatar(name),
+              if (selected)
+                const CircleAvatar(
+                  backgroundColor: Brand.plum,
+                  foregroundColor: Colors.white,
+                  child: Icon(Icons.check),
+                )
+              else
+                _ChatAvatar(name),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -483,6 +713,93 @@ class _Conversation extends ConsumerStatefulWidget {
 
 class _ConversationState extends ConsumerState<_Conversation> {
   final _draft = TextEditingController();
+  final _composerFocus = FocusNode();
+  Json? _reply, _pendingReply;
+  late final AuthRepository _repository;
+  static final _draftWrites = <String, Future<void>>{};
+  String? _draftKey;
+  bool _restoringDraft = true;
+
+  Future<void> _restoreDraft() async {
+    try {
+      final account = await _repository.accountData('me', cancel: _cancel);
+      final id = recordId(account['id']);
+      if (id == null || !mounted || !_currentAccount || _revoked) return;
+      final key = _chatDraftKey(id, widget.id);
+      await _draftWrites[key];
+      final raw = await _repository.storage.read(key: key);
+      if (!mounted || !_currentAccount || _revoked) return;
+      _draftKey = key;
+      if (raw == null) return;
+      final saved = jsonDecode(raw);
+      if (saved is! Json) return;
+      Json? quote(Object? value) =>
+          value is int ? {'id': value, 'type': 'unavailable'} : null;
+      _draft.text = saved['draft'] as String? ?? '';
+      _reply = quote(saved['reply']);
+      if (saved['message'] case final String message
+          when saved['message_id'] is String) {
+        _pendingBody = message;
+        _pendingId = saved['message_id'] as String;
+        _pendingReply = quote(saved['pending_reply']);
+        _error = 'Check the message and retry.';
+      }
+    } catch (_) {
+      // A secure storage or identity lookup failure should not prevent chat.
+    } finally {
+      if (mounted) setState(() => _restoringDraft = false);
+    }
+  }
+
+  Future<void> _persistDraft({bool clear = false, bool strict = false}) async {
+    final key = _draftKey;
+    if (key == null || (_restoringDraft && !clear)) return;
+    final data =
+        clear || (_draft.text.isEmpty && _pendingBody == null && _reply == null)
+        ? null
+        : jsonEncode({
+            'draft': _draft.text,
+            'reply': recordId(_reply?['id']),
+            'message': _pendingBody,
+            'message_id': _pendingId,
+            'pending_reply': recordId(_pendingReply?['id']),
+          });
+    final previous = _draftWrites[key];
+    final write = (previous ?? Future<void>.value()).then((_) {
+      return data == null
+          ? _repository.storage.delete(key: key)
+          : _repository.storage.write(key: key, value: data);
+    });
+    final settled = write.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    _draftWrites[key] = settled;
+    await settled;
+    if (identical(_draftWrites[key], settled)) _draftWrites.remove(key);
+    if (strict) await write;
+  }
+
+  void _saveDraft() => unawaited(_persistDraft());
+
+  void _selectReply(Json message) {
+    if (!_currentAccount || _revoked || message['deleted'] == true) {
+      return;
+    }
+    final id = recordId(message['id']);
+    if (id == null) return;
+    setState(() {
+      _reply = {
+        'id': id,
+        'sender_id': message['sender_id'],
+        'type': message['type'] ?? 'text',
+        'preview': message['body'],
+      };
+    });
+    _composerFocus.requestFocus();
+    _saveDraft();
+  }
+
   final _recentlySent = <int, Json>{};
   final _scroll = ScrollController();
   final _cancel = CancelToken();
@@ -496,8 +813,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         widget.owner.messagingChannel == null ||
         _typingRequest ||
         !_currentAccount ||
-        _revoked ||
-        _cursor != null) {
+        _revoked) {
       return;
     }
     final now = DateTime.now();
@@ -539,7 +855,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   bool _savingPreference = false;
   int _read = 0;
   bool _acknowledging = false;
-  String? _cursor;
+  final _olderCursors = <String>[];
   String? _pendingBody, _pendingId, _error;
   bool _revoked = false;
 
@@ -555,6 +871,9 @@ class _ConversationState extends ConsumerState<_Conversation> {
   @override
   void initState() {
     super.initState();
+    _repository = ref.read(authRepositoryProvider);
+    _draft.addListener(_saveDraft);
+    unawaited(_restoreDraft());
     _lifecycle = AppLifecycleListener(onResume: _refresh);
     _poll = Timer.periodic(const Duration(seconds: 20), (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -599,7 +918,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
       return;
     }
     ref.invalidate(_chatPage((_path, null, false)));
-    ref.invalidate(_chatPage(('$_path/messages', _cursor, false)));
+    ref.invalidate(_chatPage(('$_path/messages', null, false)));
+    for (final cursor in _olderCursors) {
+      ref.invalidate(_chatPage(('$_path/messages', cursor, false)));
+    }
   }
 
   @override
@@ -610,6 +932,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
     _cancel.cancel();
     _voiceRevoked.dispose();
     _draft.dispose();
+    _composerFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -629,10 +952,14 @@ class _ConversationState extends ConsumerState<_Conversation> {
     _typingExpiry?.cancel();
     _cancel.cancel();
     _voiceRevoked.value = true;
+    _draft.removeListener(_saveDraft);
     _draft.clear();
+    unawaited(_persistDraft(clear: true));
     setState(() {
       _pendingBody = null;
       _pendingId = null;
+      _reply = null;
+      _pendingReply = null;
       _recentlySent.clear();
       _voiceDraft = null;
       _voiceId = null;
@@ -663,13 +990,25 @@ class _ConversationState extends ConsumerState<_Conversation> {
   }
 
   Future<void> _send({bool retry = false}) async {
-    if (_sending || _revoked || !_currentAccount || _cursor != null) return;
+    if (_sending ||
+        _savingPreference ||
+        _revoked ||
+        !_currentAccount ||
+        _restoringDraft) {
+      return;
+    }
     final body = retry ? _pendingBody ?? '' : _draft.text.trim();
     final voice = _voiceDraft;
+    final reply = retry ? _pendingReply : _reply;
+    final replyId = recordId(reply?['id']);
     if (voice == null && body.isEmpty) return;
-    if (voice == null && body != _pendingBody) {
+    if (voice == null && !retry) {
+      if (body != _pendingBody || replyId != recordId(_pendingReply?['id'])) {
+        _pendingId = _uuid();
+      }
       _pendingBody = body;
-      _pendingId = _uuid();
+      _pendingReply = reply;
+      _reply = null;
     }
     if (voice == null && !retry) _draft.clear();
     setState(() {
@@ -678,6 +1017,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
     });
     _showNewest();
     try {
+      if (voice == null) await _persistDraft(strict: true);
+      if (!mounted || !_currentAccount || _revoked) return;
       final response = await ref
           .read(authRepositoryProvider)
           .accountData(
@@ -685,7 +1026,11 @@ class _ConversationState extends ConsumerState<_Conversation> {
             method: 'POST',
             cancel: _cancel,
             body: voice == null
-                ? {'client_message_id': _pendingId, 'body': body}
+                ? {
+                    'client_message_id': _pendingId,
+                    'body': body,
+                    'reply_to_message_id': ?replyId,
+                  }
                 : FormData.fromMap({
                     'client_message_id': _voiceId,
                     'audio': MultipartFile.fromBytes(
@@ -703,6 +1048,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
       if (voice == null) {
         _pendingBody = null;
         _pendingId = null;
+        _pendingReply = null;
+        _saveDraft();
       } else {
         _voiceDraft = null;
         _voiceId = null;
@@ -717,7 +1064,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
       ref.invalidate(_chatPage(('me/conversations', null, false)));
     } on ApiFailure catch (error) {
       if (!mounted || !_currentAccount) return;
-      if ([401, 403, 404].contains(error.status)) {
+      if (error.status == 404 && replyId != null) {
+        setState(() => _error = 'The original message is unavailable.');
+        _refreshAfterSend = true;
+      } else if ([401, 403, 404].contains(error.status)) {
         _revoke();
       } else {
         setState(() => _error = socialError(error));
@@ -814,6 +1164,35 @@ class _ConversationState extends ConsumerState<_Conversation> {
     }
   }
 
+  Future<void> _deleteConversation(int through) async {
+    if (_sending || _savingPreference || !await _confirmDeleteChat(context)) {
+      return;
+    }
+    if (!mounted || !_currentAccount || _sending || _savingPreference) return;
+    setState(() => _savingPreference = true);
+    try {
+      await _repository.accountData(
+        _path,
+        method: 'DELETE',
+        body: {'through_message_id': through},
+        cancel: _cancel,
+      );
+      if (!mounted || !_currentAccount) return;
+      await _persistDraft(clear: true);
+      if (!mounted || !_currentAccount) return;
+      ref.invalidate(_chatPage(('me/conversations', null, false)));
+      ref.invalidate(_chatPage(('me/conversations', null, true)));
+      _refresh();
+      Navigator.of(context).pop();
+    } catch (error) {
+      if (mounted && _currentAccount) {
+        socialMessage(context, socialError(error));
+      }
+    } finally {
+      if (mounted) setState(() => _savingPreference = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(sessionProvider, (_, next) {
@@ -851,17 +1230,22 @@ class _ConversationState extends ConsumerState<_Conversation> {
         }
         return;
       }
-      if (_cursor == null) {
-        if (_activeVoice.isEmpty) {
-          _refresh();
-        } else {
-          unawaited(_checkVoiceAccess());
-        }
+      if (_activeVoice.isEmpty) {
+        _refresh();
+      } else {
+        unawaited(_checkVoiceAccess());
       }
     });
     final summary = ref.watch(_chatPage((_path, null, false)));
-    final provider = _chatPage(('$_path/messages', _cursor, false));
+    final provider = _chatPage(('$_path/messages', null, false));
     final history = ref.watch(provider);
+    final oldest = [
+      for (final cursor in _olderCursors)
+        ref.watch(_chatPage(('$_path/messages', cursor, false))),
+    ];
+    final nextCursor = (oldest.lastOrNull ?? history).value?['next_cursor'];
+    final olderErrorIndex = oldest.indexWhere((page) => page.hasError);
+    final loadingOlder = oldest.any((page) => page.isLoading);
     final ready =
         !summary.isReloading &&
         !summary.hasError &&
@@ -869,7 +1253,12 @@ class _ConversationState extends ConsumerState<_Conversation> {
         !history.isReloading &&
         !history.hasError &&
         history.hasValue;
-    final error = summary.error ?? history.error;
+    final olderRevocation = oldest
+        .map((page) => page.error)
+        .whereType<ApiFailure>()
+        .where((error) => [401, 403, 404].contains(error.status))
+        .firstOrNull;
+    final error = summary.error ?? history.error ?? olderRevocation;
     final revoked =
         error is ApiFailure && [401, 403, 404].contains(error.status);
     if (revoked) {
@@ -882,18 +1271,28 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final data = summary.value ?? <String, dynamic>{};
     final messages = ready ? items(history.value!['items']) : <Json>[];
     final latestId = messages.isEmpty ? 0 : recordId(messages.first['id']) ?? 0;
+    final cleared = recordId(data['cleared_through_message_id']) ?? 0;
     final sending =
         ready && _sending && (_pendingBody != null || _voiceDraft != null);
     final unsent =
         ready && _error != null && _pendingBody != null && _voiceDraft == null;
     final displayed = [
-      if (ready && _cursor == null)
+      if (ready)
         ..._recentlySent.entries
-            .where((entry) => entry.key > latestId)
+            .where((entry) => entry.key > max(latestId, cleared))
             .map((entry) => entry.value)
             .toList()
             .reversed,
-      ...messages,
+      ...messages.where((message) => (recordId(message['id']) ?? 0) > cleared),
+      if (ready && olderRevocation == null)
+        ...{
+          for (final page in oldest.reversed)
+            for (final message in items(page.value?['items']).reversed)
+              if (recordId(message['id']) case final int id
+                  when id > cleared &&
+                      id < (recordId(messages.lastOrNull?['id']) ?? 0))
+                id: message,
+        }.values.toList().reversed,
     ];
     final voice = data['voice'];
     final voiceSeconds = voice is Map ? recordId(voice['max_seconds']) : null;
@@ -908,7 +1307,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final peerDelivered = receipts is Map
         ? recordId(receipts['peer_delivered_id']) ?? 0
         : 0;
-    if (ready && _cursor == null) {
+    if (ready) {
       final incoming = messages.where(
         (message) =>
             recordId(message['sender_id']) == peer &&
@@ -925,30 +1324,35 @@ class _ConversationState extends ConsumerState<_Conversation> {
       appBar: AppBar(
         title: data.isEmpty || error != null
             ? const Text('Chat')
-            : Row(
-                children: [
-                  _ChatAvatar(_peerName(data), size: 38),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _peerName(data),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        if (ready && _peerTyping)
+            : InkWell(
+                onTap: peer == null
+                    ? null
+                    : () => openConnectionProfile(context, peer),
+                child: Row(
+                  children: [
+                    _ChatAvatar(_peerName(data), size: 38),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            'Typing...',
-                            style: Theme.of(context).textTheme.bodySmall,
+                            _peerName(data),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
-                      ],
+                          if (ready && _peerTyping)
+                            Text(
+                              'Typing...',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
         actions: [
           IconButton(
@@ -960,9 +1364,23 @@ class _ConversationState extends ConsumerState<_Conversation> {
             PopupMenuButton<String>(
               tooltip: 'Chat options',
               enabled: !_savingPreference,
-              onSelected: (field) =>
-                  _changePreference(field, data[field] != true),
+              onSelected: (field) async {
+                if (field == 'profile' && peer != null) {
+                  await openConnectionProfile(context, peer);
+                } else if (field == 'delete') {
+                  await _deleteConversation(
+                    recordId(data['last_message_id']) ?? 0,
+                  );
+                } else {
+                  await _changePreference(field, data[field] != true);
+                }
+              },
               itemBuilder: (_) => [
+                if (peer != null)
+                  const PopupMenuItem(
+                    value: 'profile',
+                    child: Text('View profile'),
+                  ),
                 PopupMenuItem(
                   value: 'archived',
                   child: Text(
@@ -974,6 +1392,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
                   child: Text(
                     data['muted'] == true ? 'Unmute chat' : 'Mute chat',
                   ),
+                ),
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Delete chat'),
                 ),
               ],
             ),
@@ -995,11 +1417,6 @@ class _ConversationState extends ConsumerState<_Conversation> {
             )
           : Column(
               children: [
-                if (_cursor != null)
-                  TextButton(
-                    onPressed: () => setState(() => _cursor = null),
-                    child: const Text('Latest messages'),
-                  ),
                 Expanded(
                   child: DecoratedBox(
                     decoration: const BoxDecoration(
@@ -1039,6 +1456,9 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                     'body': _voiceDraft == null
                                         ? _pendingBody
                                         : 'Voice note',
+                                    if (_pendingReply != null &&
+                                        _voiceDraft == null)
+                                      'reply_to': _pendingReply,
                                   },
                                   own: true,
                                   peerRead: 0,
@@ -1058,6 +1478,11 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                       _activeVoice.remove(id);
                                     }
                                   },
+                                  onReply: !ready || message['deleted'] == true
+                                      ? null
+                                      : () => _selectReply(message),
+                                  peerId: peer,
+                                  peerName: _peerName(data),
                                   loadAudio: voiceSupported
                                       ? (path, cancel) => ref
                                             .read(authRepositoryProvider)
@@ -1067,12 +1492,27 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                   peerRead: peerRead,
                                   peerDelivered: peerDelivered,
                                 ),
-                              if (history.value!['next_cursor']
-                                  case final String next)
+                              if (loadingOlder)
+                                const LinearProgressIndicator(
+                                  semanticsLabel: 'Loading older messages',
+                                )
+                              else if (olderErrorIndex >= 0)
+                                TextButton(
+                                  onPressed: () => ref.invalidate(
+                                    _chatPage((
+                                      '$_path/messages',
+                                      _olderCursors[olderErrorIndex],
+                                      false,
+                                    )),
+                                  ),
+                                  child: const Text('Retry older messages'),
+                                )
+                              else if (nextCursor case final String next
+                                  when !_olderCursors.contains(next))
                                 TextButton(
                                   child: const Text('Older messages'),
                                   onPressed: () =>
-                                      setState(() => _cursor = next),
+                                      setState(() => _olderCursors.add(next)),
                                 ),
                             ],
                           ),
@@ -1089,6 +1529,35 @@ class _ConversationState extends ConsumerState<_Conversation> {
                       padding: const EdgeInsets.all(12),
                       child: Column(
                         children: [
+                          AnimatedSize(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.bottomCenter,
+                            child: switch (_reply) {
+                              final reply? => Row(
+                                children: [
+                                  Expanded(
+                                    child: _ReplyQuote(
+                                      reply: reply,
+                                      peerId: peer,
+                                      peerName: _peerName(data),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Cancel reply',
+                                    onPressed: () {
+                                      setState(() => _reply = null);
+                                      _saveDraft();
+                                    },
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
+                                ],
+                              ),
+                              null => const SizedBox.shrink(),
+                            },
+                          ),
                           if (_voiceDraft != null && !_sending)
                             TextButton(
                               onPressed: () => setState(() {
@@ -1105,10 +1574,24 @@ class _ConversationState extends ConsumerState<_Conversation> {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Brand.actionInk),
                             ),
+                          if (unsent)
+                            TextButton(
+                              onPressed: () {
+                                setState(() {
+                                  _pendingId = null;
+                                  _pendingBody = null;
+                                  _pendingReply = null;
+                                  _error = null;
+                                });
+                                _saveDraft();
+                              },
+                              child: const Text('Discard failed send'),
+                            ),
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              if (voiceSupported &&
+                              if (_reply == null &&
+                                  voiceSupported &&
                                   voiceSeconds != null &&
                                   voiceBytes != null)
                                 IconButton(
@@ -1116,8 +1599,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                   onPressed:
                                       ready &&
                                           !_sending &&
+                                          !_savingPreference &&
                                           _voiceDraft == null &&
-                                          _cursor == null
+                                          _pendingBody == null &&
+                                          !_restoringDraft
                                       ? () => _recordVoice(
                                           voiceSeconds,
                                           voiceBytes,
@@ -1128,18 +1613,18 @@ class _ConversationState extends ConsumerState<_Conversation> {
                               Expanded(
                                 child: TextField(
                                   controller: _draft,
+                                  focusNode: _composerFocus,
+                                  readOnly:
+                                      _restoringDraft || _savingPreference,
                                   onChanged: (text) =>
                                       unawaited(_sendTyping(text)),
-                                  enabled: _cursor == null,
                                   maxLines: 3,
                                   minLines: 1,
                                   maxLength: recordId(data['text_max']) ?? 2000,
                                   style: const TextStyle(height: 1.4),
                                   keyboardType: TextInputType.multiline,
                                   decoration: InputDecoration(
-                                    hintText: _cursor == null
-                                        ? 'Write a message'
-                                        : 'Go to latest messages to reply',
+                                    hintText: 'Write a message',
                                     filled: true,
                                     fillColor: Colors.white,
                                     border: OutlineInputBorder(
@@ -1158,7 +1643,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                   message: 'Retry message',
                                   child: TextButton(
                                     onPressed:
-                                        !ready || _sending || _cursor != null
+                                        !ready ||
+                                            _sending ||
+                                            _restoringDraft ||
+                                            _savingPreference
                                         ? null
                                         : () => _send(retry: true),
                                     child: const Text('Retry'),
@@ -1173,7 +1661,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                     minimumSize: const Size.square(48),
                                   ),
                                   onPressed:
-                                      !ready || _sending || _cursor != null
+                                      !ready ||
+                                          _sending ||
+                                          _restoringDraft ||
+                                          _savingPreference
                                       ? null
                                       : _send,
                                   icon: const Icon(Icons.send_rounded),
@@ -1196,6 +1687,9 @@ class _MessageBubble extends StatelessWidget {
     this.message, {
     super.key,
     this.loadAudio,
+    this.onReply,
+    this.peerId,
+    this.peerName,
     this.onVoiceActive,
     required this.own,
     required this.peerRead,
@@ -1205,7 +1699,9 @@ class _MessageBubble extends StatelessWidget {
   final Json message;
   final bool own;
   final int peerRead, peerDelivered;
-  final String? status;
+  final String? status, peerName;
+  final int? peerId;
+  final VoidCallback? onReply;
   final ValueChanged<bool>? onVoiceActive;
   final Future<Uint8List> Function(String, CancelToken)? loadAudio;
 
@@ -1224,79 +1720,216 @@ class _MessageBubble extends StatelessWidget {
         : 'Sent';
     return Align(
       alignment: own ? Alignment.centerRight : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 310),
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            crossAxisAlignment: own
-                ? CrossAxisAlignment.end
-                : CrossAxisAlignment.start,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: own
-                      ? const LinearGradient(
-                          colors: [Color(0xffbd3a4c), Color(0xffa62e52)],
-                        )
-                      : null,
-                  color: own ? null : Colors.white,
-                  border: own ? null : Border.all(color: _chatBorder),
-                  borderRadius: BorderRadius.only(
-                    topLeft: const Radius.circular(17),
-                    topRight: const Radius.circular(17),
-                    bottomLeft: Radius.circular(own ? 17 : 5),
-                    bottomRight: Radius.circular(own ? 5 : 17),
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child:
-                      !deleted &&
-                          path is String &&
-                          duration != null &&
-                          loadAudio != null
-                      ? VoicePlayback(
-                          duration: Duration(milliseconds: duration),
-                          color: own ? Colors.white : Brand.plum,
-                          load: (cancel) => loadAudio!(path, cancel),
-                          onActive: onVoiceActive,
-                        )
-                      : Text(
-                          deleted
-                              ? 'Message removed'
-                              : (message['body'] as String? ??
-                                    (message['type'] == 'voice'
-                                        ? 'Voice note unavailable'
-                                        : 'Media message')),
-                          style: TextStyle(
-                            color: own ? Colors.white : Brand.plum,
-                            height: 1.5,
-                          ),
-                        ),
-                ),
-              ),
-              if (time != null || (own && !deleted))
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, left: 3, right: 3),
-                  child: DefaultTextStyle(
-                    style: const TextStyle(fontSize: 12, color: _chatMuted),
-                    child: Wrap(
-                      alignment: own ? WrapAlignment.end : WrapAlignment.start,
-                      spacing: 7,
-                      children: [
-                        if (time != null) Text(time),
-                        if (own && !deleted) Text(status ?? receipt),
-                      ],
+      child: _SwipeReply(
+        onReply: onReply,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 310),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: own
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
+                if (message['reply_to'] case final Json reply when !deleted)
+                  _ReplyQuote(reply: reply, peerId: peerId, peerName: peerName),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: own
+                        ? const LinearGradient(
+                            colors: [Color(0xffbd3a4c), Color(0xffa62e52)],
+                          )
+                        : null,
+                    color: own ? null : Colors.white,
+                    border: own ? null : Border.all(color: _chatBorder),
+                    borderRadius: BorderRadius.only(
+                      topLeft: const Radius.circular(17),
+                      topRight: const Radius.circular(17),
+                      bottomLeft: Radius.circular(own ? 17 : 5),
+                      bottomRight: Radius.circular(own ? 5 : 17),
                     ),
                   ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child:
+                        !deleted &&
+                            path is String &&
+                            duration != null &&
+                            loadAudio != null
+                        ? VoicePlayback(
+                            duration: Duration(milliseconds: duration),
+                            color: own ? Colors.white : Brand.plum,
+                            load: (cancel) => loadAudio!(path, cancel),
+                            onActive: onVoiceActive,
+                          )
+                        : Text(
+                            deleted
+                                ? 'Message removed'
+                                : (message['body'] as String? ??
+                                      (message['type'] == 'voice'
+                                          ? 'Voice note unavailable'
+                                          : 'Media message')),
+                            style: TextStyle(
+                              color: own ? Colors.white : Brand.plum,
+                              height: 1.5,
+                            ),
+                          ),
+                  ),
                 ),
-            ],
+                if (time != null || (own && !deleted))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 3, right: 3),
+                    child: DefaultTextStyle(
+                      style: const TextStyle(fontSize: 12, color: _chatMuted),
+                      child: Wrap(
+                        alignment: own
+                            ? WrapAlignment.end
+                            : WrapAlignment.start,
+                        spacing: 7,
+                        children: [
+                          if (time != null) Text(time),
+                          if (own && !deleted) Text(status ?? receipt),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SwipeReply extends StatefulWidget {
+  const _SwipeReply({required this.onReply, required this.child});
+
+  final VoidCallback? onReply;
+  final Widget child;
+
+  @override
+  State<_SwipeReply> createState() => _SwipeReplyState();
+}
+
+class _SwipeReplyState extends State<_SwipeReply> {
+  static const _replyThreshold = 54.0;
+  double _distance = 0;
+  bool _dragging = false;
+
+  void _finish({bool commit = false}) {
+    final reply = commit && _distance >= _replyThreshold;
+    setState(() {
+      _distance = 0;
+      _dragging = false;
+    });
+    if (reply) widget.onReply?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reply = widget.onReply;
+    if (reply == null) return widget.child;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'Reply'): reply,
+      },
+      child: GestureDetector(
+        onLongPress: reply,
+        onHorizontalDragUpdate: (details) => setState(() {
+          _dragging = true;
+          _distance = (_distance + details.delta.dx).clamp(0.0, 72.0);
+        }),
+        onHorizontalDragEnd: (_) => _finish(commit: true),
+        onHorizontalDragCancel: _finish,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.centerLeft,
+          children: [
+            if (_distance > 0)
+              Positioned(
+                left: 4,
+                child: Opacity(
+                  opacity: (_distance / _replyThreshold).clamp(0.0, 1.0),
+                  child: const CircleAvatar(
+                    radius: 16,
+                    backgroundColor: Brand.blush,
+                    foregroundColor: Brand.actionInk,
+                    child: Icon(Icons.reply_rounded, size: 19),
+                  ),
+                ),
+              ),
+            AnimatedContainer(
+              duration: _dragging || reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              transform: Matrix4.translationValues(
+                reduceMotion ? 0 : _distance,
+                0,
+                0,
+              ),
+              child: widget.child,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReplyQuote extends StatelessWidget {
+  const _ReplyQuote({required this.reply, this.peerId, this.peerName});
+
+  final Json reply;
+  final int? peerId;
+  final String? peerName;
+
+  @override
+  Widget build(BuildContext context) {
+    final sender = recordId(reply['sender_id']);
+    final label = sender == null || peerId == null
+        ? 'Reply'
+        : sender == peerId
+        ? peerName ?? 'Connection'
+        : 'You';
+    final preview = switch (reply['type']) {
+      'voice' => 'Voice note',
+      'unavailable' => 'Original message unavailable',
+      _ => reply['preview'] as String? ?? 'Message',
+    };
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Brand.lavender,
+        borderRadius: BorderRadius.circular(10),
+        border: const Border(left: BorderSide(color: Brand.purple, width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: Brand.plum,
+            ),
+          ),
+          Text(
+            preview,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
       ),
     );
   }

@@ -1,14 +1,15 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../design/brand.dart';
 import '../auth/onboarding.dart';
 import '../auth/session.dart';
+import '../messaging/chat_realtime.dart';
 import '../messaging/chats.dart';
 import 'social_api.dart';
 import 'social_feed.dart';
@@ -20,14 +21,49 @@ Future<void> openPublicProfile(BuildContext context, String username) async {
   );
 }
 
+Future<void> openConnectionProfile(BuildContext context, int peer) =>
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => SocialProfile(connectionPeer: peer)),
+    );
+
+class _CopyableUsername extends StatelessWidget {
+  const _CopyableUsername(this.username, {this.style});
+
+  final String username;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    Future<void> copy() async {
+      await Clipboard.setData(ClipboardData(text: username));
+      if (context.mounted) socialMessage(context, 'Username copied');
+    }
+
+    return Semantics(
+      onLongPress: copy,
+      hint: 'Long press to copy username',
+      child: InkWell(
+        onLongPress: copy,
+        child: Text('@$username', style: style),
+      ),
+    );
+  }
+}
+
 class SocialProfile extends ConsumerWidget {
-  const SocialProfile({super.key, this.username});
+  const SocialProfile({super.key, this.username, this.connectionPeer});
   final String? username;
+  final int? connectionPeer;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final own = username == null;
-    final path = own ? 'me/profile' : 'profiles/$username';
+    final own = username == null && connectionPeer == null;
+    final path = connectionPeer != null
+        ? 'me/connections/$connectionPeer/profile'
+        : own
+        ? 'me/profile'
+        : 'profiles/$username';
     final provider = socialData(path);
     final summary = own ? ref.watch(socialData('me/network-summary')) : null;
     Future<void> openNetwork(int tab) async {
@@ -68,6 +104,16 @@ class SocialProfile extends ConsumerWidget {
               ),
             ),
             data: (data) {
+              if (!own && data['visibility'] == 'private') {
+                return const Center(
+                  child: SingleChildScrollView(
+                    child: BrandState(
+                      'Private profile',
+                      'This member keeps their profile details private.',
+                    ),
+                  ),
+                );
+              }
               final photo = data['photo'] as Json?;
               final peer = recordId(data['user_id']);
               final handle = data['username'] as String?;
@@ -89,66 +135,99 @@ class SocialProfile extends ConsumerWidget {
                     BrandCard(
                       child: Column(
                         children: [
-                          Stack(
-                            alignment: Alignment.topCenter,
-                            children: [
-                              Container(
-                                height: 64,
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    colors: [
-                                      Brand.plum,
-                                      Brand.purple,
-                                      Brand.coral,
+                          if (own)
+                            Row(
+                              children: [
+                                SocialImage(
+                                  photo?['path'] as String?,
+                                  avatar: true,
+                                  avatarSize: 64,
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        data['display_name'] as String? ??
+                                            'GistKora member',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleLarge,
+                                      ),
+                                      if (handle != null)
+                                        _CopyableUsername(
+                                          handle,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
+                                        ),
+                                      const SizedBox(height: 6),
+                                      BrandChip(
+                                        data['visibility'] == 'public'
+                                            ? 'Public profile'
+                                            : 'Private profile',
+                                        icon: data['visibility'] == 'public'
+                                            ? Icons.public
+                                            : Icons.lock_outline,
+                                        color: Brand.cream,
+                                      ),
                                     ],
                                   ),
-                                  borderRadius: BorderRadius.circular(16),
                                 ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.only(top: 18),
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: const BoxDecoration(
-                                    color: Colors.white,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: SocialImage(
-                                    photo?['path'] as String?,
-                                    avatar: true,
-                                    avatarSize: 84,
+                              ],
+                            )
+                          else ...[
+                            Stack(
+                              alignment: Alignment.topCenter,
+                              children: [
+                                Container(
+                                  height: 64,
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        Brand.plum,
+                                        Brand.purple,
+                                        Brand.coral,
+                                      ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(16),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            data['display_name'] as String? ??
-                                'GistKora member',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          if (handle != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 18),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(
+                                      color: Colors.white,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: SocialImage(
+                                      photo?['path'] as String?,
+                                      avatar: true,
+                                      avatarSize: 84,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
                             Text(
-                              '@$handle',
-                              style: const TextStyle(
-                                color: Brand.muted,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w400,
+                              data['display_name'] as String? ??
+                                  'GistKora member',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            if (handle != null)
+                              _CopyableUsername(
+                                handle,
+                                style: const TextStyle(
+                                  color: Brand.muted,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w400,
+                                ),
                               ),
-                            ),
-                          if (own) ...[
-                            const SizedBox(height: 8),
-                            BrandChip(
-                              data['visibility'] == 'public'
-                                  ? 'Public profile'
-                                  : 'Private profile',
-                              icon: data['visibility'] == 'public'
-                                  ? Icons.public
-                                  : Icons.lock_outline,
-                              color: Brand.cream,
-                            ),
                           ],
                           if ((data['biography'] as String? ?? '').isNotEmpty)
                             Padding(
@@ -261,52 +340,14 @@ class SocialProfile extends ConsumerWidget {
                         },
                       ),
                       const SizedBox(height: 16),
-                      BrandCard(
-                        padding: EdgeInsets.zero,
-                        child: ListTile(
-                          leading: const Icon(
-                            Icons.person_add_alt_1_outlined,
-                            color: Brand.actionInk,
-                          ),
-                          title: const Text(
-                            'Connection requests',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          subtitle: const Text(
-                            'Manage incoming and sent requests',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w400,
-                              color: Brand.muted,
-                            ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (summary?.hasError != true &&
-                                  (summary?.value?['incoming_requests']
-                                              as num? ??
-                                          0) >
-                                      0)
-                                Badge(
-                                  label: Text(
-                                    summary!.value!['incoming_requests']
-                                        .toString(),
-                                  ),
-                                ),
-                              const Icon(Icons.chevron_right),
-                            ],
-                          ),
-                          onTap: () => openNetwork(0),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
                       Text(
-                        'Your account',
+                        'People',
                         style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      PendingConnectionRequests(
+                        showWhenEmpty: true,
+                        onOpen: () => openNetwork(0),
                       ),
                       const SizedBox(height: 8),
                       BrandCard(
@@ -316,22 +357,31 @@ class SocialProfile extends ConsumerWidget {
                             Icons.people_outline,
                             color: Brand.actionInk,
                           ),
-                          title: const Text('Network and safety'),
-                          subtitle: const Text(
-                            'Manage your network and blocked accounts',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w400,
-                              color: Brand.muted,
-                            ),
+                          title: const Text('Connections'),
+                          subtitle: Text(
+                            'Accepted connections',
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                           trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => const NetworkLists(),
-                            ),
+                          onTap: () => openNetwork(1),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Safety',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      BrandCard(
+                        padding: EdgeInsets.zero,
+                        child: ListTile(
+                          leading: const Icon(
+                            Icons.block_outlined,
+                            color: Brand.actionInk,
                           ),
+                          title: const Text('Blocked accounts'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => openNetwork(4),
                         ),
                       ),
                     ] else if (peer != null && recordId(actor) != peer)
@@ -574,6 +624,35 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
               ),
             );
           },
+        );
+  }
+}
+
+class ProfileEditSettings extends ConsumerWidget {
+  const ProfileEditSettings({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = socialData('me/profile');
+    return ref
+        .watch(provider)
+        .when(
+          data: _EditProfile.new,
+          loading: () => Scaffold(
+            appBar: AppBar(title: const Text('Edit profile')),
+            body: const BrandSkeleton(),
+          ),
+          error: (error, _) => Scaffold(
+            appBar: AppBar(title: const Text('Edit profile')),
+            body: BrandState(
+              'Could not load profile',
+              socialError(error),
+              action: BrandButton(
+                'Retry',
+                onPressed: () => ref.invalidate(provider),
+              ),
+            ),
+          ),
         );
   }
 }
@@ -896,6 +975,7 @@ class PeoplePage extends ConsumerStatefulWidget {
 }
 
 class _PeoplePageState extends ConsumerState<PeoplePage> {
+  final _searchField = TextEditingController();
   Timer? _debounce;
   CancelToken? _request;
   String _search = '';
@@ -915,7 +995,24 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
   void dispose() {
     _debounce?.cancel();
     _request?.cancel();
+    _searchField.dispose();
     super.dispose();
+  }
+
+  void _searchChanged(String value) {
+    _debounce?.cancel();
+    _request?.cancel();
+    _request = null;
+    _search = value.trim();
+    setState(() {
+      _rows.clear();
+      _cursor = null;
+      _error = null;
+      _loading = true;
+    });
+    _debounce = Timer(const Duration(milliseconds: 320), () {
+      if (mounted) _load(reset: true);
+    });
   }
 
   Future<void> _load({required bool reset}) async {
@@ -967,42 +1064,66 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
   Widget build(BuildContext context) {
     ref.listen(relationshipRevision, (_, _) => _load(reset: true));
     return Scaffold(
+      backgroundColor: Brand.cream,
       appBar: AppBar(title: const Text('Discover people')),
       body: RefreshIndicator(
         onRefresh: () => _load(reset: true),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.all(16),
           children: [
             TextField(
+              controller: _searchField,
               maxLength: 80,
-              decoration: const InputDecoration(
-                hintText: 'Search username or display name',
-                prefixIcon: Icon(Icons.search),
+              textInputAction: TextInputAction.search,
+              autocorrect: false,
+              decoration: InputDecoration(
+                hintText: 'Search by name or @username',
+                prefixIcon: const Icon(Icons.search),
+                counterText: '',
+                suffixIcon: _searchField.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _searchField.clear();
+                          _searchChanged('');
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
               ),
-              onChanged: (value) {
+              onChanged: _searchChanged,
+              onSubmitted: (_) {
                 _debounce?.cancel();
-                _debounce = Timer(const Duration(milliseconds: 320), () {
-                  _search = value.trim();
-                  _load(reset: true);
-                });
-              },
-            ),
-            if (widget.onCommunities != null)
-              BrandButton(
-                'Communities',
-                icon: Icons.groups_outlined,
-                secondary: true,
-                onPressed: widget.onCommunities,
-              ),
-            FilterChip(
-              label: const Text('Shared interests'),
-              selected: _shared,
-              onSelected: (value) {
-                setState(() => _shared = value);
                 _load(reset: true);
               },
             ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilterChip(
+                  avatar: const Icon(Icons.interests_outlined, size: 18),
+                  label: const Text('Shared interests'),
+                  selected: _shared,
+                  onSelected: (value) {
+                    _debounce?.cancel();
+                    setState(() => _shared = value);
+                    _load(reset: true);
+                  },
+                ),
+                if (widget.onCommunities != null)
+                  ActionChip(
+                    avatar: const Icon(Icons.groups_outlined, size: 18),
+                    label: const Text('Communities'),
+                    onPressed: widget.onCommunities,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
             for (final row in _rows)
               if (row['username'] case final String handle)
                 BrandCard(
@@ -1031,9 +1152,21 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
                 ),
               ),
             if (!_loading && _error == null && _rows.isEmpty)
-              const BrandState(
-                'No people found',
-                'Try a different search or interest filter.',
+              BrandState(
+                _search.isEmpty
+                    ? 'No people to show yet'
+                    : 'No matching profiles',
+                _shared ? 'Turn off Shared interests to search more profiles.' : 'Only people with a public profile and Show me in Discover enabled appear here.',
+                action: _shared
+                    ? BrandButton(
+                        'Show all interests',
+                        secondary: true,
+                        onPressed: () {
+                          setState(() => _shared = false);
+                          _load(reset: true);
+                        },
+                      )
+                    : null,
               ),
             if (!_loading && _cursor != null)
               BrandButton(
@@ -1048,14 +1181,163 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
   }
 }
 
-class NetworkLists extends StatefulWidget {
+class PendingConnectionRequests extends ConsumerWidget {
+  const PendingConnectionRequests({
+    super.key,
+    this.showWhenEmpty = false,
+    this.onOpen,
+  });
+
+  final bool showWhenEmpty;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    if (session.isLoading ||
+        session.hasError ||
+        session.value?.capabilities['adult_social'] != true) {
+      return const SizedBox.shrink();
+    }
+    final summary = socialData('me/network-summary');
+    ref.listen(chatChanges, (_, next) {
+      if (next.value?.notificationOnly == true && !next.isLoading) {
+        ref.invalidate(summary);
+      }
+    });
+    final state = ref.watch(summary);
+    final count = state.hasError || state.isReloading
+        ? 0
+        : recordId(state.value?['incoming_requests']) ?? 0;
+    if (count == 0 && !showWhenEmpty) return const SizedBox.shrink();
+    return Material(
+      color: count > 0 ? Brand.blush : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Brand.radius),
+        side: const BorderSide(color: Brand.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: const Icon(
+          Icons.person_add_alt_1_outlined,
+          color: Brand.actionInk,
+        ),
+        title: const Text(
+          'Connection requests',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          count == 1
+              ? '1 request waiting for you'
+              : count > 1
+              ? '$count requests waiting for you'
+              : state.hasError
+              ? 'Open to check requests'
+              : state.isLoading && !state.hasValue
+              ? 'Checking requests...'
+              : 'No incoming requests',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap:
+            onOpen ??
+            () async {
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const NetworkLists()),
+              );
+              if (context.mounted) ref.invalidate(summary);
+            },
+      ),
+    );
+  }
+}
+
+class ConnectionRequestsButton extends ConsumerStatefulWidget {
+  const ConnectionRequestsButton({super.key});
+
+  @override
+  ConsumerState<ConnectionRequestsButton> createState() =>
+      _ConnectionRequestsButtonState();
+}
+
+class _ConnectionRequestsButtonState
+    extends ConsumerState<ConnectionRequestsButton> {
+  late final Timer _poll;
+  late final AppLifecycleListener _lifecycle;
+  final _summary = socialData('me/network-summary');
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _refresh());
+  }
+
+  void _refresh() {
+    if (!mounted ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final session = ref.read(sessionProvider);
+    if (session.isLoading ||
+        session.value?.capabilities['adult_social'] != true ||
+        ref.read(_summary).isLoading) {
+      return;
+    }
+    ref.invalidate(_summary);
+  }
+
+  @override
+  void dispose() {
+    _poll.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = ref.watch(sessionProvider);
+    if (session.isLoading ||
+        session.value?.capabilities['adult_social'] != true) {
+      return const SizedBox.shrink();
+    }
+    ref.listen(chatChanges, (_, next) {
+      if (!next.isLoading && next.value?.notificationOnly == true) _refresh();
+    });
+    final state = ref.watch(_summary);
+    final count = state.isReloading || state.hasError
+        ? 0
+        : recordId(state.value?['incoming_requests']) ?? 0;
+    return IconButton(
+      tooltip: count == 0
+          ? 'Connection requests'
+          : 'Connection requests, $count pending',
+      icon: Badge(
+        isLabelVisible: count > 0,
+        label: Text(count > 99 ? '99+' : '$count'),
+        child: const Icon(Icons.person_add_alt_1_outlined),
+      ),
+      onPressed: () async {
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(builder: (_) => const NetworkLists()),
+        );
+        _refresh();
+      },
+    );
+  }
+}
+
+class NetworkLists extends ConsumerStatefulWidget {
   const NetworkLists({super.key, this.initialTab = 0});
   final int initialTab;
   @override
-  State<NetworkLists> createState() => _NetworkListsState();
+  ConsumerState<NetworkLists> createState() => _NetworkListsState();
 }
 
-class _NetworkListsState extends State<NetworkLists> {
+class _NetworkListsState extends ConsumerState<NetworkLists> {
   late int _selected = widget.initialTab;
 
   @override
@@ -1067,30 +1349,60 @@ class _NetworkListsState extends State<NetworkLists> {
       'me/following',
       'me/blocks',
     ];
+    const labels = ['Requests', 'Connections', 'Followers', 'Following'];
+    final blocked = _selected == 4;
+    final requestPage = _selected == 0;
+    final summary = socialData('me/network-summary');
+    final requests = socialData(paths.first);
+    if (!blocked) {
+      ref.listen(chatChanges, (_, next) {
+        if (next.value?.notificationOnly != true || next.isLoading) return;
+        ref.invalidate(summary);
+        if (_selected == 0) ref.invalidate(requests);
+      });
+    }
     return Scaffold(
-      appBar: AppBar(title: const Text('Network and safety')),
+      appBar: AppBar(
+        title: Text(
+          blocked
+              ? 'Blocked accounts'
+              : requestPage
+              ? 'Connection requests'
+              : 'Connections',
+        ),
+      ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Wrap(
-              spacing: 6,
-              children: [
-                for (final (index, label) in [
-                  'Requests',
-                  'Connections',
-                  'Followers',
-                  'Following',
-                  'Blocked',
-                ].indexed)
-                  ChoiceChip(
-                    label: Text(label),
-                    selected: _selected == index,
-                    onSelected: (_) => setState(() => _selected = index),
-                  ),
-              ],
+          if (!blocked && !requestPage)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Row(
+                children: [
+                  for (final (index, label) in labels.indexed.skip(1))
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(label),
+                        selected: _selected == index,
+                        showCheckmark: false,
+                        selectedColor: Brand.blush,
+                        backgroundColor: Colors.white,
+                        shape: const StadiumBorder(
+                          side: BorderSide(color: Brand.border),
+                        ),
+                        labelStyle: TextStyle(
+                          color: _selected == index
+                              ? Brand.actionInk
+                              : Brand.plum,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        onSelected: (_) => setState(() => _selected = index),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
           Expanded(
             child: _NetworkList(paths[_selected], key: ValueKey(_selected)),
           ),
@@ -1114,6 +1426,13 @@ class _NetworkListState extends ConsumerState<_NetworkList> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(sessionProvider, (previous, next) {
+      if (!identical(previous?.value, next.value)) {
+        _more.clear();
+        _paged = false;
+        _cursor = null;
+      }
+    });
     final uri = Uri.parse(widget.path);
     final first = socialData(widget.path);
     final state = ref.watch(first);
@@ -1125,129 +1444,228 @@ class _NetworkListState extends ConsumerState<_NetworkList> {
         action: BrandButton('Retry', onPressed: () => ref.invalidate(first)),
       ),
       data: (page) {
+        final pending = uri.queryParameters['status'] == 'pending';
         final rows = [...items(page['items']), ..._more];
+        if (pending) {
+          final incoming = rows
+              .where((row) => row['direction'] == 'incoming')
+              .toList();
+          final outgoing = rows
+              .where((row) => row['direction'] != 'incoming')
+              .toList();
+          rows
+            ..clear()
+            ..addAll(incoming)
+            ..addAll(outgoing);
+        }
         final cursor = _paged ? _cursor : page['next_cursor'] as String?;
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (rows.isEmpty)
-              const BrandState(
-                'This list is empty',
-                'New activity will appear here.',
-              ),
-            for (final row in rows)
-              if (recordId(row['user_id']) case final int peer)
-                BrandCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(row['display_name'] as String? ?? 'Account #$peer'),
-                      if (row['username'] case final String handle)
-                        TextButton(
-                          onPressed: () => openPublicProfile(context, handle),
-                          child: Text('@$handle'),
-                        ),
-                      if (row['direction'] case final String direction)
-                        Text(direction == 'incoming' ? 'Incoming' : 'Outgoing'),
-                      if (widget.path == 'me/blocks')
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _change('users/$peer/block', 'DELETE'),
-                          child: const Text('Unblock'),
-                        )
-                      else if (widget.path.contains('status=pending'))
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            if (row['direction'] == 'incoming') ...[
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _change(
-                                        'users/$peer/connection/accept',
-                                        'POST',
-                                      ),
-                                child: const Text('Accept'),
-                              ),
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _change(
-                                        'users/$peer/connection/reject',
-                                        'POST',
-                                      ),
-                                child: const Text('Decline'),
-                              ),
-                            ] else
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _change(
-                                        'users/$peer/connection/cancel',
-                                        'POST',
-                                      ),
-                                child: const Text('Cancel request'),
-                              ),
-                          ],
-                        )
-                      else if (widget.path == 'me/connections') ...[
-                        if (canChat(ref.watch(sessionProvider).value))
-                          OpenChatButton(peer, enabled: !_busy),
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () =>
-                                    _change('users/$peer/connection', 'DELETE'),
-                          child: const Text('Remove connection'),
-                        ),
-                      ] else if (widget.path == 'me/following')
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _change('users/$peer/follow', 'DELETE'),
-                          child: const Text('Unfollow'),
-                        ),
-                    ],
-                  ),
+        return RefreshIndicator(
+          onRefresh: () async {
+            if (_busy) return;
+            setState(() {
+              _more.clear();
+              _paged = false;
+              _cursor = null;
+            });
+            ref.invalidate(socialData('me/network-summary'));
+            ref.invalidate(first);
+            try {
+              await ref.read(first.future);
+            } catch (_) {
+              // The request state displays the error and retry action.
+            }
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              if (rows.isEmpty)
+                BrandState(
+                  pending ? 'No connection requests' : 'No people here yet',
+                  pending
+                      ? 'Incoming and sent requests will appear here.'
+                      : 'This list is empty for now.',
                 ),
-            if (cursor != null)
-              BrandButton(
-                'Load more',
-                secondary: true,
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        setState(() => _busy = true);
-                        try {
-                          final next = await ref
-                              .read(authRepositoryProvider)
-                              .accountData(
-                                uri.path,
-                                query: {
-                                  ...uri.queryParameters,
-                                  'cursor': cursor,
-                                },
-                              );
-                          if (mounted) {
-                            setState(() {
-                              _more.addAll(items(next['items']));
-                              _paged = true;
-                              _cursor = next['next_cursor'] as String?;
-                            });
+              for (final (index, row) in rows.indexed)
+                if (recordId(row['user_id']) case final int peer) ...[
+                  if (pending &&
+                      (index == 0 ||
+                          rows[index - 1]['direction'] != row['direction']))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+                      child: Text(
+                        row['direction'] == 'incoming' ? 'Received' : 'Sent',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  _personCard(row, peer, pending),
+                ],
+              if (cursor != null)
+                BrandButton(
+                  'Load more',
+                  secondary: true,
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          final owner = ref.read(sessionProvider).value;
+                          setState(() => _busy = true);
+                          try {
+                            final next = await ref
+                                .read(authRepositoryProvider)
+                                .accountData(
+                                  uri.path,
+                                  query: {
+                                    ...uri.queryParameters,
+                                    'cursor': cursor,
+                                  },
+                                );
+                            if (mounted &&
+                                identical(
+                                  owner,
+                                  ref.read(sessionProvider).value,
+                                )) {
+                              setState(() {
+                                _more.addAll(items(next['items']));
+                                _paged = true;
+                                _cursor = next['next_cursor'] as String?;
+                              });
+                            }
+                          } catch (error) {
+                            if (mounted) {
+                              socialMessage(this.context, socialError(error));
+                            }
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
                           }
-                        } catch (error) {
-                          if (mounted) {
-                            socialMessage(this.context, socialError(error));
-                          }
-                        } finally {
-                          if (mounted) setState(() => _busy = false);
-                        }
-                      },
-              ),
-          ],
+                        },
+                ),
+            ],
+          ),
         );
       },
+    );
+  }
+
+  Widget _personCard(Json row, int peer, bool pending) {
+    final name = row['display_name'] as String?;
+    final handle = row['username'] as String?;
+    final title = name?.trim().isNotEmpty == true ? name! : 'Private profile';
+    final connected = widget.path == 'me/connections';
+    final incoming = row['direction'] == 'incoming';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: BrandCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: Brand.blush,
+                  foregroundColor: Brand.actionInk,
+                  child: name?.trim().isNotEmpty == true
+                      ? Text(title.characters.first.toUpperCase())
+                      : const Icon(Icons.person_outline_rounded),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: InkWell(
+                    onTap: pending || connected
+                        ? () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  SocialProfile(connectionPeer: peer),
+                            ),
+                          )
+                        : handle == null
+                        ? null
+                        : () => openPublicProfile(context, handle),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        if (handle != null)
+                          Text(
+                            '@$handle',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (connected)
+                  PopupMenuButton<String>(
+                    tooltip: 'Connection options',
+                    enabled: !_busy,
+                    onSelected: (_) =>
+                        _change('users/$peer/connection', 'DELETE'),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: Text('Remove connection'),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+            if (pending && incoming)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _change(
+                              'users/$peer/connection/accept',
+                              'POST',
+                            ),
+                      child: const Text('Accept'),
+                    ),
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _change(
+                              'users/$peer/connection/reject',
+                              'POST',
+                            ),
+                      child: const Text('Decline'),
+                    ),
+                  ],
+                ),
+              )
+            else if (pending)
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _change('users/$peer/connection/cancel', 'POST'),
+                child: const Text('Cancel request'),
+              )
+            else if (connected && canChat(ref.watch(sessionProvider).value))
+              OpenChatButton(peer, enabled: !_busy)
+            else if (widget.path == 'me/blocks')
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _change('users/$peer/block', 'DELETE'),
+                child: const Text('Unblock'),
+              )
+            else if (widget.path == 'me/following')
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _change('users/$peer/follow', 'DELETE'),
+                child: const Text('Unfollow'),
+              ),
+          ],
+        ),
+      ),
     );
   }
 

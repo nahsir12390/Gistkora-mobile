@@ -147,8 +147,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
       onPressed: () async {
         await Navigator.of(context).push<void>(
           MaterialPageRoute(
-            builder: (_) =>
-                _NotificationInbox(ref.read(sessionProvider).value!),
+            builder: (_) => NotificationInbox(ref.read(sessionProvider).value!),
           ),
         );
         if (mounted) _refresh();
@@ -157,15 +156,15 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
   }
 }
 
-class _NotificationInbox extends ConsumerStatefulWidget {
-  const _NotificationInbox(this.owner);
+class NotificationInbox extends ConsumerStatefulWidget {
+  const NotificationInbox(this.owner, {super.key});
   final AccountSession owner;
 
   @override
-  ConsumerState<_NotificationInbox> createState() => _NotificationInboxState();
+  ConsumerState<NotificationInbox> createState() => _NotificationInboxState();
 }
 
-class _NotificationInboxState extends ConsumerState<_NotificationInbox> {
+class _NotificationInboxState extends ConsumerState<NotificationInbox> {
   final _cancel = CancelToken();
   final _older = <Json>[];
   final _read = <int>{};
@@ -194,6 +193,7 @@ class _NotificationInboxState extends ConsumerState<_NotificationInbox> {
       _next = null;
     });
     ref.invalidate(_unread);
+    ref.invalidate(socialData('me/network-summary'));
     try {
       ref.invalidate(_firstPage);
       await ref.read(_firstPage.future);
@@ -359,9 +359,11 @@ class _NotificationInboxState extends ConsumerState<_NotificationInbox> {
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(16),
                   children: [
+                    const PendingConnectionRequests(),
+                    if (rows.isNotEmpty) const SizedBox(height: 10),
                     if (rows.isEmpty)
                       const BrandState(
-                        'You’re all caught up',
+                        'No notifications yet',
                         'New activity will appear here.',
                       ),
                     for (final MapEntry(:key, value: notice) in rows.entries)

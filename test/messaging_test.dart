@@ -14,16 +14,20 @@ class _ChatsRepository extends AuthRepository {
   _ChatsRepository() : super(ApiClient(Dio()), const FlutterSecureStorage());
 
   bool revoked = false;
+  int? accountId;
+  final replyTargets = <Object?>[];
   final sentIds = <Object?>[];
   int reads = 0;
   int historyReads = 0;
   bool emptyInbox = false;
   bool archived = false;
+  bool cleared = false;
   bool muted = false;
   bool voiceEnabled = false;
   int unread = 0;
   Completer<Map<String, dynamic>>? pendingSend;
   bool paginate = false;
+  bool olderUnavailable = false;
   Completer<Map<String, dynamic>>? pendingHistory;
 
   @override
@@ -36,16 +40,28 @@ class _ChatsRepository extends AuthRepository {
     ProgressCallback? progress,
     bool list = false,
   }) async {
+    if (path == 'me') return {if (accountId != null) 'id': accountId};
     if (path == 'me/conversations') {
       reads++;
       return {
         'items': [
-          if (!emptyInbox && (query?['archived'] == 1) == archived)
-            {'id': 4, 'peer_display_name': 'Ada', 'unread_count': unread},
+          if (!emptyInbox && !cleared && (query?['archived'] == 1) == archived)
+            {
+              'id': 4,
+              'peer_display_name': 'Ada',
+              'unread_count': unread,
+              'last_message_id': 1,
+            },
         ],
       };
     }
     if (revoked) throw const ApiFailure('Unavailable', status: 404);
+    if (path == 'me/connections/9/profile') return {'visibility': 'private'};
+    if (path == 'conversations/4' && method == 'DELETE') {
+      expect(body, {'through_message_id': 1});
+      cleared = true;
+      return {};
+    }
     if (path == 'conversations/4') {
       return {
         'peer_id': 9,
@@ -68,6 +84,7 @@ class _ChatsRepository extends AuthRepository {
     if (path == 'conversations/4/messages' && method == 'POST') {
       final data = body as Map;
       expect(data['body'], 'Hello');
+      replyTargets.add(data['reply_to_message_id']);
       sentIds.add(data['client_message_id']);
       if (sentIds.length == 1) {
         throw const ApiFailure('Temporary connection error');
@@ -81,6 +98,7 @@ class _ChatsRepository extends AuthRepository {
       historyReads++;
       if (pendingHistory case final pending?) return pending.future;
       if (paginate && query?['cursor'] == 'older-1') {
+        if (olderUnavailable) throw const ApiFailure('Could not load history');
         return {
           'items': [
             {'id': 1, 'sender_id': 9, 'body': 'Older message'},
@@ -127,6 +145,107 @@ Future<void> _launch(
 }
 
 void main() {
+  testWidgets(
+    'chat header opens the permitted profile and deletion asks first',
+    (tester) async {
+      final repo = _ChatsRepository();
+      await _launch(tester, repo, enabled: true);
+      await tester.tap(find.text('Ada'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ada'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This member keeps their profile details private.'),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.longPress(find.text('Ada'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Delete chat'));
+      await tester.pumpAndSettle();
+      expect(repo.cleared, isFalse);
+      await tester.tap(find.text('Delete for me'));
+      await tester.pumpAndSettle();
+      expect(repo.cleared, isTrue);
+      expect(find.text('Ada'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('long press enables chat actions from the inbox and archive', (
+    tester,
+  ) async {
+    final repo = _ChatsRepository();
+    await _launch(tester, repo, enabled: true);
+    await tester.longPress(find.text('Ada'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await tester.tap(find.byTooltip('Mute chat'));
+    await tester.pumpAndSettle();
+    expect(repo.muted, isTrue);
+    await tester.longPress(find.text('Ada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Archive chat'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ada'), findsNothing);
+    await tester.tap(find.text('Archived'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Ada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Move to inbox'));
+    await tester.pumpAndSettle();
+    expect(repo.archived, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('swiping a message reveals Reply and opens the reply composer', (
+    tester,
+  ) async {
+    final repo = _ChatsRepository();
+    await _launch(tester, repo, enabled: true);
+    await tester.tap(find.text('Ada'));
+    await tester.pumpAndSettle();
+    final swipe = await tester.startGesture(
+      tester.getCenter(find.text('Private message')),
+    );
+    await swipe.moveBy(const Offset(25, 0));
+    await swipe.moveBy(const Offset(72, 0));
+    await tester.pump();
+    expect(find.byIcon(Icons.reply_rounded), findsOneWidget);
+    await swipe.up();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Cancel reply'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('reply selection and retry preserve the message target', (
+    tester,
+  ) async {
+    final repo = _ChatsRepository();
+    await _launch(tester, repo, enabled: true);
+    await tester.tap(find.text('Ada'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Private message'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Cancel reply'), findsOneWidget);
+    await tester.tap(find.byTooltip('Cancel reply'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Cancel reply'), findsNothing);
+    await tester.longPress(find.text('Private message'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Hello');
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Retry message'));
+    await tester.pumpAndSettle();
+    expect(repo.replyTargets, [1, 1]);
+    expect(repo.sentIds.toSet(), hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'typing shows for the active chat and expires without reloading',
     (tester) async {
@@ -283,20 +402,64 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('history opens an older cursor and returns to the latest page', (
+  testWidgets('older history appends without replacing the latest messages', (
     tester,
   ) async {
-    final repo = _ChatsRepository()..paginate = true;
+    final repo = _ChatsRepository()
+      ..paginate = true
+      ..olderUnavailable = true;
     await _launch(tester, repo, enabled: true);
     await tester.tap(find.text('Ada'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Older messages'));
     await tester.pumpAndSettle();
-    expect(find.text('Older message'), findsOneWidget);
-    expect(find.text('Private message'), findsNothing);
-    await tester.tap(find.text('Latest messages'));
-    await tester.pumpAndSettle();
     expect(find.text('Private message'), findsOneWidget);
+    expect(find.text('Retry older messages'), findsOneWidget);
+    repo.olderUnavailable = false;
+    await tester.tap(find.text('Retry older messages'));
+    await tester.pumpAndSettle();
+    expect(find.text('Older message'), findsOneWidget);
+    expect(find.text('Private message'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Still composing');
+    expect(find.text('Still composing'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('restores drafts and safely retries after restart', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final repo = _ChatsRepository()..accountId = 7;
+    Future<void> open() async {
+      await _launch(tester, repo, enabled: true);
+      await tester.tap(find.text('Ada'));
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    await tester.enterText(find.byType(TextField), 'Hello');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open();
+    expect(find.text('Hello'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Retry message'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    repo.accountId = 8;
+    await open();
+    expect(find.text('Hello'), findsNothing);
+    expect(find.byTooltip('Retry message'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    repo.accountId = 7;
+    await open();
+    await tester.tap(find.byTooltip('Retry message'));
+    await tester.pumpAndSettle();
+    expect(repo.sentIds, hasLength(2));
+    expect(repo.sentIds.toSet(), hasLength(1));
+    expect(find.byTooltip('Retry message'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

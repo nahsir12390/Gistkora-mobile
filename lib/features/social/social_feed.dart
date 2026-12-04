@@ -174,6 +174,7 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
         centerTitle: !_home,
         actions: [
           if (_home && widget.notifications != null) widget.notifications!,
+          if (_home) const ConnectionRequestsButton(),
           if (_home && widget.onDiscover != null)
             IconButton(
               tooltip: 'Find people',
@@ -210,6 +211,8 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     const SizedBox(height: 10),
+                    const PendingConnectionRequests(),
+                    const SizedBox(height: 8),
                     BrandCard(
                       child: Column(
                         children: [
@@ -234,14 +237,16 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                             ),
                           ),
                           const Divider(height: 22, color: Brand.border),
-                          Row(
+                          OverflowBar(
+                            alignment: MainAxisAlignment.spaceBetween,
+                            overflowAlignment: OverflowBarAlignment.end,
+                            spacing: 8,
                             children: [
                               TextButton.icon(
                                 onPressed: compose,
                                 icon: const Icon(Icons.image_outlined),
                                 label: const Text('Photo'),
                               ),
-                              const Spacer(),
                               FilledButton(
                                 onPressed: compose,
                                 child: const Text('Share a gist'),
