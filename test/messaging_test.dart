@@ -272,9 +272,11 @@ void main() {
     await tester.tap(find.text('Truth'));
     await tester.pumpAndSettle();
     expect(find.text('What always makes you laugh?'), findsOneWidget);
-    await tester.tap(find.byTooltip('Close games'));
+    await tester.tap(find.text('Back to chat'));
     await tester.pumpAndSettle();
     expect(find.text('Chat games'), findsNothing);
+    expect(find.byTooltip('Chat tools'), findsOneWidget);
+    expect(find.text('Private message'), findsOneWidget);
     expect(find.text('Write a message'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

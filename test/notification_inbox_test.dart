@@ -74,6 +74,7 @@ class _NoticesRepository extends AuthRepository {
                 'activity_kind': 'private_message',
                 'path': '/api/v1/conversations/4/messages',
                 'actor_name': 'Ada',
+                'created_at': DateTime.now().toUtc().toIso8601String(),
                 'activity_count': 4,
                 'unread_count': 3,
               },
@@ -314,6 +315,9 @@ void main() {
       expect(find.text('Activity'), findsOneWidget);
       expect(find.text('Ada'), findsOneWidget);
       expect(find.text('Sent you 3 new messages'), findsOneWidget);
+      expect(find.text('Just now'), findsOneWidget);
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.textContaining(' ? '), findsNothing);
       await tester.tap(find.text('Games'));
       await tester.pumpAndSettle();
       expect(find.text('Ada'), findsNothing);

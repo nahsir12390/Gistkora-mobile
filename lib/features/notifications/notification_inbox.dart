@@ -549,6 +549,12 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
         rows.putIfAbsent(isConversation ? path : id, () => notice);
       }
     }
+    final now = DateTime.now();
+    final sections = <String, List<Json>>{};
+    for (final notice in rows.values) {
+      final section = _noticeDay(_noticeDate(notice['created_at']), now);
+      (sections[section] ??= []).add(notice);
+    }
     final next = _paging ? _next : page?['next_cursor'];
     return Scaffold(
       appBar: AppBar(
@@ -583,27 +589,30 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final filter in _filters.entries)
-                          ChoiceChip(
-                            label: Text(filter.value),
-                            selected: _filter == filter.key,
-                            onSelected: _busy
-                                ? null
-                                : (selected) {
-                                    if (!selected) return;
-                                    setState(() {
-                                      _filter = filter.key;
-                                      _older.clear();
-                                      _read.clear();
-                                      _paging = false;
-                                      _next = null;
-                                    });
-                                  },
-                          ),
-                      ],
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        spacing: 8,
+                        children: [
+                          for (final filter in _filters.entries)
+                            ChoiceChip(
+                              label: Text(filter.value),
+                              selected: _filter == filter.key,
+                              onSelected: _busy
+                                  ? null
+                                  : (selected) {
+                                      if (!selected) return;
+                                      setState(() {
+                                        _filter = filter.key;
+                                        _older.clear();
+                                        _read.clear();
+                                        _paging = false;
+                                        _next = null;
+                                      });
+                                    },
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
                     if (_filter == 'all') const PendingConnectionRequests(),
@@ -614,17 +623,26 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
                             : 'No ${_filters[_filter]!.toLowerCase()} activity yet',
                         'New activity will appear here.',
                       ),
-                    for (final notice in rows.values)
-                      if (recordId(notice['id']) case final int id)
-                        _NoticeTile(
-                          notice: notice,
-                          unread:
-                              !_read.contains(id) &&
-                              ((recordId(notice['unread_count']) ??
-                                      (notice['read_at'] == null ? 1 : 0)) >
-                                  0),
-                          onTap: _busy ? null : () => _open(id),
+                    for (final section in sections.entries) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8, bottom: 8),
+                        child: Text(
+                          section.key,
+                          style: Theme.of(context).textTheme.titleSmall,
                         ),
+                      ),
+                      for (final notice in section.value)
+                        if (recordId(notice['id']) case final int id)
+                          _NoticeTile(
+                            notice: notice,
+                            unread:
+                                !_read.contains(id) &&
+                                ((recordId(notice['unread_count']) ??
+                                        (notice['read_at'] == null ? 1 : 0)) >
+                                    0),
+                            onTap: _busy ? null : () => _open(id),
+                          ),
+                    ],
                     if (next is String)
                       BrandButton(
                         'Older notifications',
@@ -637,6 +655,21 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
             ),
     );
   }
+}
+
+DateTime? _noticeDate(Object? value) {
+  if (value is! String || value.isEmpty) return null;
+  final stamp = value.replaceFirst(' ', 'T');
+  return DateTime.tryParse(
+    RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(stamp) ? stamp : '${stamp}Z',
+  )?.toLocal();
+}
+
+String _noticeDay(DateTime? date, DateTime now) {
+  if (DateUtils.isSameDay(date, now)) return 'Today';
+  final yesterday = DateTime(now.year, now.month, now.day - 1);
+  if (DateUtils.isSameDay(date, yesterday)) return 'Yesterday';
+  return 'Earlier';
 }
 
 class _NoticeTile extends StatelessWidget {
@@ -667,11 +700,7 @@ class _NoticeTile extends StatelessWidget {
       'dating_match' => ('New match', Icons.favorite_border_rounded),
       _ => ('New activity', Icons.notifications_none_rounded),
     };
-    final rawDate = notice['created_at'];
-    final stamp = rawDate is String ? rawDate.replaceFirst(' ', 'T') : '';
-    final date = DateTime.tryParse(
-      RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(stamp) ? stamp : '${stamp}Z',
-    )?.toLocal();
+    final date = _noticeDate(notice['created_at']);
     final formats = MaterialLocalizations.of(context);
     final now = DateTime.now();
     final elapsed = date == null ? null : now.difference(date);
@@ -692,6 +721,9 @@ class _NoticeTile extends StatelessWidget {
       'game_invitation' => 'Invited you to play',
       'private_message' || 'voice_note' when unread && unreadCount > 1 =>
         'Sent you $unreadCount new messages',
+      'private_message' || 'voice_note'
+          when unread && unreadCount == 1 && count > 1 =>
+        'Sent you 1 new message',
       'private_message' || 'voice_note' when count > 1 => '$count messages',
       'private_message' => 'Sent you a message',
       'voice_note' => 'Sent you a voice note',
@@ -699,10 +731,8 @@ class _NoticeTile extends StatelessWidget {
       'connection_accepted' => 'Accepted your connection request',
       _ => null,
     };
-    final details = [
-      if (description != null && (actorAvailable || count > 1)) description,
-      ?timestamp,
-    ].join(' ? ');
+    final showDescription =
+        description != null && (actorAvailable || count > 1);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -719,7 +749,27 @@ class _NoticeTile extends StatelessWidget {
             actorAvailable ? actor : label,
             style: Theme.of(context).textTheme.titleSmall,
           ),
-          subtitle: details.isEmpty ? null : Text(details),
+          subtitle: !showDescription && timestamp == null
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (showDescription) Text(description),
+                    if (timestamp != null)
+                      Padding(
+                        padding: EdgeInsets.only(top: showDescription ? 3 : 0),
+                        child: Text(
+                          timestamp,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                  ],
+                ),
           trailing: unread
               ? const Icon(
                   Icons.circle,

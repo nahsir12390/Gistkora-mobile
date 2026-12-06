@@ -172,12 +172,8 @@ class _ChatGamesPanelState extends ConsumerState<ChatGamesPanel> {
                 icon: const Icon(Icons.refresh),
                 onPressed: _busy ? null : () => ref.invalidate(provider),
               ),
-              if (widget.onClose != null)
-                IconButton(
-                  tooltip: 'Close games',
-                  icon: const Icon(Icons.close),
-                  onPressed: widget.onClose,
-                ),
+              if (widget.onClose case final close?)
+                TextButton(onPressed: close, child: const Text('Back to chat')),
             ],
           ),
           const Divider(height: 1),
@@ -463,10 +459,6 @@ class _ChatGamesPanelState extends ConsumerState<ChatGamesPanel> {
               'cancelled' => 'Invitation cancelled',
               _ => 'Game ended',
             }),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Back to chat'),
-          ),
         ],
       ),
     );
