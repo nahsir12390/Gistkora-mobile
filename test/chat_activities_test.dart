@@ -66,6 +66,15 @@ Future<void> _open(
   await tester.pumpAndSettle();
 }
 
+Future<void> _openGamePanel(BuildContext context) => Navigator.push<void>(
+  context,
+  MaterialPageRoute(
+    builder: (_) => const Scaffold(
+      body: SafeArea(child: ChatGamesPanel(owner: _owner, conversation: 4)),
+    ),
+  ),
+);
+
 void main() {
   testWidgets('switching accounts hides an open private game', (tester) async {
     var account = _owner;
@@ -97,7 +106,7 @@ void main() {
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
-                onPressed: () => openChatGames(context, _owner, 4),
+                onPressed: () => _openGamePanel(context),
                 child: const Text('Open activity'),
               ),
             ),
@@ -283,7 +292,7 @@ void main() {
         'game': {...game},
       };
     });
-    await _open(tester, repo, (context) => openChatGames(context, _owner, 4));
+    await _open(tester, repo, (context) => _openGamePanel(context));
     expect(find.text('How do you relax?'), findsNothing);
     await tester.tap(find.text('Accept'));
     await tester.pumpAndSettle();

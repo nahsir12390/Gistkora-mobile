@@ -11,29 +11,25 @@ import '../auth/session.dart';
 import '../social/social_api.dart';
 import 'chat_realtime.dart';
 
-Future<void> openChatGames(
-  BuildContext context,
-  AccountSession owner,
-  int conversation, {
-  int? invitation,
-}) => Navigator.push<void>(
-  context,
-  MaterialPageRoute(
-    builder: (_) => _ChatGames(owner, conversation, invitation),
-  ),
-);
+class ChatGamesPanel extends ConsumerStatefulWidget {
+  const ChatGamesPanel({
+    required this.owner,
+    required this.conversation,
+    this.invitation,
+    this.onClose,
+    super.key,
+  });
 
-class _ChatGames extends ConsumerStatefulWidget {
-  const _ChatGames(this.owner, this.conversation, this.invitation);
   final AccountSession owner;
   final int conversation;
   final int? invitation;
+  final VoidCallback? onClose;
 
   @override
-  ConsumerState<_ChatGames> createState() => _ChatGamesState();
+  ConsumerState<ChatGamesPanel> createState() => _ChatGamesPanelState();
 }
 
-class _ChatGamesState extends ConsumerState<_ChatGames> {
+class _ChatGamesPanelState extends ConsumerState<ChatGamesPanel> {
   final _cancel = CancelToken();
   final _answerText = TextEditingController();
   late final AppLifecycleListener _lifecycle;
@@ -129,9 +125,7 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
   Widget build(BuildContext context) {
     ref.watch(sessionProvider);
     if (!_current) {
-      return const Scaffold(
-        body: BrandState('Games unavailable', 'Return to Chats to continue.'),
-      );
+      return const Center(child: Text('Games unavailable'));
     }
     final provider = socialData(_path);
     ref.listen(chatChanges, (_, next) {
@@ -155,98 +149,128 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
         });
       }
     }
-    return Scaffold(
-      backgroundColor: Brand.cream,
-      appBar: AppBar(
-        title: const Text('Chat games'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh game',
-            icon: const Icon(Icons.refresh),
-            onPressed: _busy ? null : () => ref.invalidate(provider),
+    return Material(
+      color: Brand.cream,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 16),
+              const Icon(
+                Icons.videogame_asset_outlined,
+                color: Brand.actionInk,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Chat games',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Refresh game',
+                icon: const Icon(Icons.refresh),
+                onPressed: _busy ? null : () => ref.invalidate(provider),
+              ),
+              if (widget.onClose != null)
+                IconButton(
+                  tooltip: 'Close games',
+                  icon: const Icon(Icons.close),
+                  onPressed: widget.onClose,
+                ),
+            ],
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: resource.hasError
+                ? SingleChildScrollView(
+                    child: BrandState(
+                      'Games unavailable',
+                      socialError(resource.error!),
+                      action: BrandButton(
+                        'Retry',
+                        onPressed: () => ref.invalidate(provider),
+                      ),
+                    ),
+                  )
+                : resource.isLoading && !resource.hasValue
+                ? const SingleChildScrollView(child: BrandSkeleton())
+                : expired
+                ? const SingleChildScrollView(
+                    child: BrandState(
+                      'Invitation unavailable',
+                      'Close this invitation and open Chat games to see the current game.',
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      if (_busy) const LinearProgressIndicator(),
+                      if (_error case final error?)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            error,
+                            style: const TextStyle(color: Brand.actionInk),
+                          ),
+                        ),
+                      if (game != null)
+                        AnimatedSwitcher(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 180),
+                          child: _gameCard(
+                            game,
+                            key: ValueKey(
+                              '${game['id']}:${game['status']}:${game['round']}',
+                            ),
+                          ),
+                        ),
+                      if (game == null ||
+                          !['pending', 'active'].contains(game['status'])) ...[
+                        const SizedBox(height: 12),
+                        BrandCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Choose a game',
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Send an invitation. The game starts when your connection accepts.',
+                              ),
+                              const SizedBox(height: 12),
+                              BrandButton(
+                                'Truth or Dare',
+                                icon: Icons.bolt_outlined,
+                                onPressed: _busy
+                                    ? null
+                                    : () => _post(_path, {
+                                        'kind': 'truth-or-dare',
+                                      }),
+                              ),
+                              const SizedBox(height: 8),
+                              BrandButton(
+                                'Guess My Answer',
+                                icon: Icons.psychology_outlined,
+                                secondary: true,
+                                onPressed: _busy
+                                    ? null
+                                    : () => _post(_path, {
+                                        'kind': 'guess-my-answer',
+                                      }),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
           ),
         ],
       ),
-      body: resource.hasError
-          ? SingleChildScrollView(
-              child: BrandState(
-                'Games unavailable',
-                socialError(resource.error!),
-                action: BrandButton(
-                  'Retry',
-                  onPressed: () => ref.invalidate(provider),
-                ),
-              ),
-            )
-          : resource.isLoading && !resource.hasValue
-          ? const SingleChildScrollView(child: BrandSkeleton())
-          : expired
-          ? const BrandState(
-              'Invitation unavailable',
-              'This invitation has expired. Return to the conversation to open current games.',
-            )
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                if (_busy) const LinearProgressIndicator(),
-                if (_error case final error?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      error,
-                      style: const TextStyle(color: Brand.actionInk),
-                    ),
-                  ),
-                if (game != null)
-                  AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    child: _gameCard(
-                      game,
-                      key: ValueKey(
-                        '${game['id']}:${game['status']}:${game['round']}',
-                      ),
-                    ),
-                  ),
-                if (game == null ||
-                    !['pending', 'active'].contains(game['status'])) ...[
-                  const SizedBox(height: 12),
-                  BrandCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'Choose a game',
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Send an invitation. The game starts when your connection accepts.',
-                        ),
-                        const SizedBox(height: 12),
-                        BrandButton(
-                          'Truth or Dare',
-                          icon: Icons.bolt_outlined,
-                          onPressed: _busy
-                              ? null
-                              : () => _post(_path, {'kind': 'truth-or-dare'}),
-                        ),
-                        const SizedBox(height: 8),
-                        BrandButton(
-                          'Guess My Answer',
-                          icon: Icons.psychology_outlined,
-                          secondary: true,
-                          onPressed: _busy
-                              ? null
-                              : () => _post(_path, {'kind': 'guess-my-answer'}),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
     );
   }
 

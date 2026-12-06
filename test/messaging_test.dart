@@ -106,6 +106,26 @@ class _ChatsRepository extends AuthRepository {
         'message': {'id': 3, 'sender_id': 7, 'body': 'Hello'},
       };
     }
+    if (path == 'conversations/4/games') {
+      final choseTruth = gameActions.any(
+        (action) => (action as Map)['action'] == 'truth',
+      );
+      return {
+        'game': {
+          'id': 7,
+          'kind': 'truth-or-dare',
+          'status': 'active',
+          'revision': choseTruth ? 2 : 1,
+          'round': 1,
+          'rounds': 3,
+          'your_turn': true,
+          if (choseTruth) ...{
+            'choice': 'truth',
+            'prompt': 'What always makes you laugh?',
+          },
+        },
+      };
+    }
     if (path == 'conversations/4/games/7/actions' && method == 'POST') {
       gameActions.add(body);
       pendingInvitation = false;
@@ -233,6 +253,29 @@ void main() {
     await tester.tap(find.byTooltip('Clear chat search'));
     await tester.pumpAndSettle();
     expect(find.text('Ada'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('accepting and playing Truth or Dare stays inside the chat', (
+    tester,
+  ) async {
+    final repo = _ChatsRepository()..pendingInvitation = true;
+    await _launch(tester, repo, enabled: true);
+    await tester.tap(find.text('Ada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Accept'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Chat tools'), findsOneWidget);
+    expect(find.text('Chat games'), findsOneWidget);
+    expect(find.text('Private message'), findsOneWidget);
+    await tester.ensureVisible(find.text('Truth'));
+    await tester.tap(find.text('Truth'));
+    await tester.pumpAndSettle();
+    expect(find.text('What always makes you laugh?'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close games'));
+    await tester.pumpAndSettle();
+    expect(find.text('Chat games'), findsNothing);
+    expect(find.text('Write a message'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -842,6 +842,24 @@ class _Conversation extends ConsumerStatefulWidget {
 
 class _ConversationState extends ConsumerState<_Conversation> {
   bool _openedInvitation = false;
+  bool _gamesOpen = false;
+  int? _gameInvitation;
+
+  void _showGames({int? invitation}) {
+    if (!_currentAccount || _revoked) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _gamesOpen = true;
+      _gameInvitation = invitation;
+    });
+  }
+
+  void _closeGames() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _gamesOpen = false);
+    _refresh();
+  }
+
   final _draft = TextEditingController();
   final _composerFocus = FocusNode();
   Json? _reply, _pendingReply;
@@ -1414,7 +1432,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
       case 'share':
         await openShareGist(context, widget.owner, conversation: widget.id);
       case 'games':
-        await openChatGames(context, widget.owner, widget.id);
+        _showGames();
       case 'collection':
         await openSharedCollection(context, widget.owner, widget.id);
       default:
@@ -1522,7 +1540,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
       ref.invalidate(socialData('$_path/games'));
       _refresh();
       if (action == 'accept') {
-        await openChatGames(context, widget.owner, widget.id, invitation: id);
+        _showGames(invitation: id);
       }
     } catch (error) {
       if (!mounted || !_currentAccount) return;
@@ -1655,14 +1673,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
             _currentAccount &&
             !_revoked &&
             ModalRoute.of(context)?.isCurrent == true) {
-          unawaited(
-            openChatGames(
-              context,
-              widget.owner,
-              widget.id,
-              invitation: widget.invitation,
-            ),
-          );
+          _showGames(invitation: widget.invitation);
         }
       });
     }
@@ -1835,6 +1846,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
           : Column(
               children: [
                 Expanded(
+                  flex: _gamesOpen && ready ? 2 : 1,
                   child: DecoratedBox(
                     decoration: const BoxDecoration(
                       gradient: LinearGradient(
@@ -1902,12 +1914,9 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                     message,
                                     ready,
                                   ),
-                                  onOpenGame: message['activity'] == 'game'
-                                      ? () => openChatGames(
-                                          context,
-                                          widget.owner,
-                                          widget.id,
-                                        )
+                                  onOpenGame:
+                                      ready && message['activity'] == 'game'
+                                      ? _showGames
                                       : null,
                                   onReport:
                                       message['activity'] != null &&
@@ -1995,164 +2004,177 @@ class _ConversationState extends ConsumerState<_Conversation> {
                           ),
                   ),
                 ),
-                DecoratedBox(
-                  decoration: const BoxDecoration(
-                    color: Color(0xfffffaf8),
-                    border: Border(top: BorderSide(color: _chatBorder)),
+                if (ready && _gamesOpen && !_revoked)
+                  Expanded(
+                    flex: 4,
+                    child: ChatGamesPanel(
+                      key: ValueKey(_gameInvitation),
+                      owner: widget.owner,
+                      conversation: widget.id,
+                      invitation: _gameInvitation,
+                      onClose: _closeGames,
+                    ),
                   ),
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        children: [
-                          AnimatedSize(
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : const Duration(milliseconds: 180),
-                            curve: Curves.easeOutCubic,
-                            alignment: Alignment.bottomCenter,
-                            child: switch (_reply) {
-                              final reply? => Row(
-                                children: [
-                                  Expanded(
-                                    child: _ReplyQuote(
-                                      reply: reply,
-                                      peerId: peer,
-                                      peerName: _peerName(data),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Cancel reply',
-                                    onPressed: () {
-                                      setState(() => _reply = null);
-                                      _saveDraft();
-                                    },
-                                    icon: const Icon(Icons.close_rounded),
-                                  ),
-                                ],
-                              ),
-                              null => const SizedBox.shrink(),
-                            },
-                          ),
-                          if (_voiceDraft != null && !_sending)
-                            TextButton(
-                              onPressed: () => setState(() {
-                                _voiceDraft = null;
-                                _voiceId = null;
-                                _error = null;
-                              }),
-                              child: const Text('Discard voice note'),
-                            ),
-                          if (_error != null)
-                            Text(
-                              'Message not confirmed. ${_error!} Tap Retry to try again.',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Brand.actionInk),
-                            ),
-                          if (unsent)
-                            TextButton(
-                              onPressed: () {
-                                setState(() {
-                                  _pendingId = null;
-                                  _pendingBody = null;
-                                  _pendingReply = null;
-                                  _error = null;
-                                });
-                                _saveDraft();
-                              },
-                              child: const Text('Discard failed send'),
-                            ),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              if (_reply == null &&
-                                  voiceSupported &&
-                                  voiceSeconds != null &&
-                                  voiceBytes != null)
-                                IconButton(
-                                  tooltip: 'Record voice note',
-                                  onPressed:
-                                      ready &&
-                                          !_sending &&
-                                          !_savingPreference &&
-                                          _voiceDraft == null &&
-                                          _pendingBody == null &&
-                                          !_restoringDraft
-                                      ? () => _recordVoice(
-                                          voiceSeconds,
-                                          voiceBytes,
-                                        )
-                                      : null,
-                                  icon: const Icon(Icons.mic_none_rounded),
-                                ),
-                              Expanded(
-                                child: TextField(
-                                  controller: _draft,
-                                  focusNode: _composerFocus,
-                                  readOnly:
-                                      _restoringDraft || _savingPreference,
-                                  onChanged: (text) =>
-                                      unawaited(_sendTyping(text)),
-                                  maxLines: 3,
-                                  minLines: 1,
-                                  maxLength: recordId(data['text_max']) ?? 2000,
-                                  style: const TextStyle(height: 1.4),
-                                  keyboardType: TextInputType.multiline,
-                                  decoration: InputDecoration(
-                                    hintText: 'Write a message',
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(16),
-                                      borderSide: const BorderSide(
-                                        color: _chatBorder,
+                if (!_gamesOpen || MediaQuery.viewInsetsOf(context).bottom == 0)
+                  DecoratedBox(
+                    decoration: const BoxDecoration(
+                      color: Color(0xfffffaf8),
+                      border: Border(top: BorderSide(color: _chatBorder)),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          children: [
+                            AnimatedSize(
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              alignment: Alignment.bottomCenter,
+                              child: switch (_reply) {
+                                final reply? => Row(
+                                  children: [
+                                    Expanded(
+                                      child: _ReplyQuote(
+                                        reply: reply,
+                                        peerId: peer,
+                                        peerName: _peerName(data),
                                       ),
                                     ),
-                                    counterText: '',
+                                    IconButton(
+                                      tooltip: 'Cancel reply',
+                                      onPressed: () {
+                                        setState(() => _reply = null);
+                                        _saveDraft();
+                                      },
+                                      icon: const Icon(Icons.close_rounded),
+                                    ),
+                                  ],
+                                ),
+                                null => const SizedBox.shrink(),
+                              },
+                            ),
+                            if (_voiceDraft != null && !_sending)
+                              TextButton(
+                                onPressed: () => setState(() {
+                                  _voiceDraft = null;
+                                  _voiceId = null;
+                                  _error = null;
+                                }),
+                                child: const Text('Discard voice note'),
+                              ),
+                            if (_error != null)
+                              Text(
+                                'Message not confirmed. ${_error!} Tap Retry to try again.',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Brand.actionInk),
+                              ),
+                            if (unsent)
+                              TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _pendingId = null;
+                                    _pendingBody = null;
+                                    _pendingReply = null;
+                                    _error = null;
+                                  });
+                                  _saveDraft();
+                                },
+                                child: const Text('Discard failed send'),
+                              ),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                if (_reply == null &&
+                                    voiceSupported &&
+                                    voiceSeconds != null &&
+                                    voiceBytes != null)
+                                  IconButton(
+                                    tooltip: 'Record voice note',
+                                    onPressed:
+                                        ready &&
+                                            !_sending &&
+                                            !_savingPreference &&
+                                            _voiceDraft == null &&
+                                            _pendingBody == null &&
+                                            !_restoringDraft
+                                        ? () => _recordVoice(
+                                            voiceSeconds,
+                                            voiceBytes,
+                                          )
+                                        : null,
+                                    icon: const Icon(Icons.mic_none_rounded),
+                                  ),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _draft,
+                                    focusNode: _composerFocus,
+                                    readOnly:
+                                        _restoringDraft || _savingPreference,
+                                    onChanged: (text) =>
+                                        unawaited(_sendTyping(text)),
+                                    maxLines: 3,
+                                    minLines: 1,
+                                    maxLength:
+                                        recordId(data['text_max']) ?? 2000,
+                                    style: const TextStyle(height: 1.4),
+                                    keyboardType: TextInputType.multiline,
+                                    decoration: InputDecoration(
+                                      hintText: 'Write a message',
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                        borderSide: const BorderSide(
+                                          color: _chatBorder,
+                                        ),
+                                      ),
+                                      counterText: '',
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              if (_error != null)
-                                Tooltip(
-                                  message: 'Retry message',
-                                  child: TextButton(
+                                const SizedBox(width: 8),
+                                if (_error != null)
+                                  Tooltip(
+                                    message: 'Retry message',
+                                    child: TextButton(
+                                      onPressed:
+                                          !ready ||
+                                              _sending ||
+                                              _restoringDraft ||
+                                              _savingPreference
+                                          ? null
+                                          : () => _send(retry: true),
+                                      child: const Text('Retry'),
+                                    ),
+                                  )
+                                else
+                                  IconButton.filled(
+                                    tooltip: 'Send message',
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: _chatAccent,
+                                      foregroundColor: Colors.white,
+                                      minimumSize: const Size.square(48),
+                                    ),
                                     onPressed:
                                         !ready ||
                                             _sending ||
                                             _restoringDraft ||
                                             _savingPreference
                                         ? null
-                                        : () => _send(retry: true),
-                                    child: const Text('Retry'),
+                                        : _send,
+                                    icon: const Icon(Icons.send_rounded),
                                   ),
-                                )
-                              else
-                                IconButton.filled(
-                                  tooltip: 'Send message',
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: _chatAccent,
-                                    foregroundColor: Colors.white,
-                                    minimumSize: const Size.square(48),
-                                  ),
-                                  onPressed:
-                                      !ready ||
-                                          _sending ||
-                                          _restoringDraft ||
-                                          _savingPreference
-                                      ? null
-                                      : _send,
-                                  icon: const Icon(Icons.send_rounded),
-                                ),
-                            ],
-                          ),
-                        ],
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
               ],
             ),
     );

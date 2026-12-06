@@ -374,34 +374,68 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
                               ],
                             ),
                           ),
-                          if (profile?.containsKey('onboarding_goals') ==
-                                  true &&
-                              profile?['onboarding_goals'] == null)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: () => Navigator.of(context)
-                                    .push<void>(
-                                      MaterialPageRoute(
-                                        builder: (_) =>
-                                            const PrivateGoalsPage(),
+                          if (widget.onDating != null ||
+                              (profile?.containsKey('onboarding_goals') ==
+                                      true &&
+                                  profile?['onboarding_goals'] == null)) ...[
+                            const SizedBox(height: 10),
+                            BrandCard(
+                              padding: EdgeInsets.zero,
+                              child: Column(
+                                children: [
+                                  if (widget.onDating != null)
+                                    ListTile(
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                          ),
+                                      leading: const CircleAvatar(
+                                        backgroundColor: Brand.blush,
+                                        foregroundColor: Brand.actionInk,
+                                        child: Icon(
+                                          Icons.favorite_border_rounded,
+                                        ),
                                       ),
+                                      title: const Text('Dating Mode'),
+                                      subtitle: const Text(
+                                        'Discover people open to dating',
+                                      ),
+                                      trailing: const Icon(Icons.chevron_right),
+                                      onTap: widget.onDating,
                                     ),
-                                icon: const Icon(Icons.flag_outlined, size: 18),
-                                label: const Text('Choose your goals'),
-                              ),
-                            ),
-                          if (widget.onDating != null) ...[
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: widget.onDating,
-                                icon: const Icon(
-                                  Icons.favorite_border_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Dating Mode'),
+                                  if (profile?.containsKey(
+                                            'onboarding_goals',
+                                          ) ==
+                                          true &&
+                                      profile?['onboarding_goals'] == null) ...[
+                                    if (widget.onDating != null)
+                                      const Divider(
+                                        height: 1,
+                                        indent: 12,
+                                        endIndent: 12,
+                                      ),
+                                    ListTile(
+                                      dense: true,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                          ),
+                                      leading: const Icon(Icons.flag_outlined),
+                                      title: const Text('Choose your goals'),
+                                      subtitle: const Text(
+                                        'Optional and private',
+                                      ),
+                                      trailing: const Icon(Icons.chevron_right),
+                                      onTap: () => Navigator.of(context)
+                                          .push<void>(
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const PrivateGoalsPage(),
+                                            ),
+                                          ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ],
