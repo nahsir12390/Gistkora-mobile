@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network.dart';
 import '../../design/brand.dart';
 import '../auth/session.dart';
+import '../notifications/android_push.dart' show androidPushNotices;
 import '../social/profiles.dart' show openConnectionProfile;
 import '../social/social_api.dart';
 import 'chat_activities.dart';
@@ -52,8 +53,8 @@ Future<bool> _confirmDeleteChat(BuildContext context) async =>
     ) ??
     false;
 
-final _chatPage = FutureProvider.autoDispose
-    .family<Json, (String, String?, bool)>((ref, key) async {
+final _chatPages = FutureProvider.autoDispose
+    .family<Json, (String, String?, bool, String)>((ref, key) async {
       final session = ref.watch(sessionProvider);
       if (session.isLoading || session.hasError || !canChat(session.value)) {
         throw const ApiFailure(
@@ -72,10 +73,14 @@ final _chatPage = FutureProvider.autoDispose
             query: {
               if (key.$2 != null) 'cursor': key.$2,
               if (key.$3) 'archived': 1,
+              if (key.$4.isNotEmpty) 'search': key.$4,
             },
             cancel: cancel,
           );
     }, retry: (_, _) => null);
+
+FutureProvider<Json> _chatPage((String, String?, bool) key) =>
+    _chatPages((key.$1, key.$2, key.$3, ''));
 
 DateTime? _chatDate(Object? value) {
   if (value is! String) return null;
@@ -239,10 +244,36 @@ class ChatsPage extends ConsumerStatefulWidget {
 class _ChatsPageState extends ConsumerState<ChatsPage> {
   String? _cursor;
   bool _archived = false;
+  String _search = '';
+  final _searchController = TextEditingController();
+  Timer? _searchDebounce;
+
+  FutureProvider<Json> _inboxPage(String? cursor, bool archived) =>
+      _chatPages(('me/conversations', cursor, archived, _search));
+
+  void _searchChanged(String value) {
+    _searchDebounce?.cancel();
+    void apply() {
+      if (!mounted || value.trim() == _search) return;
+      setState(() {
+        _search = value.trim();
+        _cursor = null;
+        _selected = null;
+      });
+    }
+
+    if (value.trim().isEmpty) {
+      apply();
+    } else {
+      _searchDebounce = Timer(const Duration(milliseconds: 300), apply);
+    }
+  }
+
   ({int id, bool muted, int lastMessageId})? _selected;
   CancelToken? _selectionAction;
   AccountSession? _owner;
   late final Timer _inboxPoll;
+  bool _inboxRefreshQueued = false;
   late final AppLifecycleListener _inboxLifecycle;
 
   @override
@@ -250,27 +281,34 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
     super.initState();
     _inboxLifecycle = AppLifecycleListener(onResume: _refreshInbox);
     _inboxPoll = Timer.periodic(
-      const Duration(seconds: 20),
+      const Duration(seconds: 10),
       (_) => _refreshInbox(),
     );
   }
 
   void _refreshInbox() {
     if (!mounted ||
-        _cursor != null ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
     final session = ref.read(sessionProvider);
     if (!session.isLoading && !session.hasError && canChat(session.value)) {
-      ref.invalidate(_chatPage(('me/conversations', null, _archived)));
+      final page = _inboxPage(_cursor, _archived);
+      if (ref.read(page).isLoading) {
+        _inboxRefreshQueued = true;
+        return;
+      }
+      _inboxRefreshQueued = false;
+      ref.invalidate(page);
     }
   }
 
   @override
   void dispose() {
     _selectionAction?.cancel();
+    _searchDebounce?.cancel();
+    _searchController.dispose();
     _inboxLifecycle.dispose();
     _inboxPoll.cancel();
     super.dispose();
@@ -319,8 +357,8 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
       }
       if (!mounted || token.isCancelled) return;
       setState(() => _selected = null);
-      ref.invalidate(_chatPage(('me/conversations', cursor, archived)));
-      ref.invalidate(_chatPage(('me/conversations', null, !archived)));
+      ref.invalidate(_inboxPage(cursor, archived));
+      ref.invalidate(_inboxPage(null, !archived));
       ref.invalidate(_chatPage(('conversations/${selected.id}', null, false)));
       socialMessage(
         context,
@@ -346,24 +384,33 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
     final session = ref.watch(sessionProvider);
     if (!identical(_owner, session.value)) {
       _owner = session.value;
+      _inboxRefreshQueued = false;
+      _searchDebounce?.cancel();
+      _search = '';
+      _searchController.clear();
       _cursor = null;
       _archived = false;
       _selected = null;
       _selectionAction?.cancel();
       _selectionAction = null;
     }
-    final provider = _chatPage(('me/conversations', _cursor, _archived));
+    final provider = _inboxPage(_cursor, _archived);
     final allowed =
         !session.isLoading && !session.hasError && canChat(session.value);
     if (allowed) {
-      ref.listen(chatChanges, (_, next) {
-        if (next.hasValue &&
-            !next.isLoading &&
-            next.value?.typingConversation == null &&
-            next.value?.notificationOnly != true &&
-            _cursor == null) {
-          ref.invalidate(provider);
+      ref.listen(provider, (_, next) {
+        if (_inboxRefreshQueued && !next.isLoading) {
+          scheduleMicrotask(_refreshInbox);
         }
+      });
+      ref.listen(chatChanges, (_, next) {
+        if (next.asData?.value case final signal?
+            when signal.typingConversation == null) {
+          _refreshInbox();
+        }
+      });
+      ref.listen(androidPushNotices, (_, next) {
+        if (next.asData?.value.foreground == true) _refreshInbox();
       });
     }
     return Scaffold(
@@ -421,44 +468,74 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
               icon: const Icon(Icons.refresh),
               onPressed: () {
                 setState(() => _cursor = null);
-                ref.invalidate(
-                  _chatPage(('me/conversations', null, _archived)),
-                );
+                ref.invalidate(_inboxPage(null, _archived));
               },
             ),
         ],
         bottom: allowed
             ? PreferredSize(
-                preferredSize: const Size.fromHeight(60),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(
-                        value: false,
-                        icon: Icon(Icons.forum_outlined),
-                        label: Text('Inbox'),
+                preferredSize: Size.fromHeight(
+                  112 +
+                      (MediaQuery.textScalerOf(context).scale(14) - 14).clamp(
+                        0,
+                        35,
                       ),
-                      ButtonSegment(
-                        value: true,
-                        icon: Icon(Icons.archive_outlined),
-                        label: Text('Archived'),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: _searchController,
+                        onChanged: _searchChanged,
+                        textInputAction: TextInputAction.search,
+                        maxLength: 80,
+                        decoration: InputDecoration(
+                          hintText: 'Search chats',
+                          counterText: '',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: _searchController.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear chat search',
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    _searchChanged('');
+                                  },
+                                  icon: const Icon(Icons.close_rounded),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SegmentedButton<bool>(
+                        segments: const [
+                          ButtonSegment(
+                            value: false,
+                            icon: Icon(Icons.forum_outlined),
+                            label: Text('Inbox'),
+                          ),
+                          ButtonSegment(
+                            value: true,
+                            icon: Icon(Icons.archive_outlined),
+                            label: Text('Archived'),
+                          ),
+                        ],
+                        style: SegmentedButton.styleFrom(
+                          selectedBackgroundColor: Brand.blush,
+                          selectedForegroundColor: Brand.plum,
+                          foregroundColor: Brand.plum,
+                          side: const BorderSide(color: Brand.border),
+                        ),
+                        selected: {_archived},
+                        showSelectedIcon: false,
+                        onSelectionChanged: (selection) => setState(() {
+                          if (_selectionAction != null) return;
+                          _archived = selection.first;
+                          _cursor = null;
+                          _selected = null;
+                        }),
                       ),
                     ],
-                    style: SegmentedButton.styleFrom(
-                      selectedBackgroundColor: Brand.blush,
-                      selectedForegroundColor: Brand.plum,
-                      foregroundColor: Brand.plum,
-                      side: const BorderSide(color: Brand.border),
-                    ),
-                    selected: {_archived},
-                    showSelectedIcon: false,
-                    onSelectionChanged: (selection) => setState(() {
-                      if (_selectionAction != null) return;
-                      _archived = selection.first;
-                      _cursor = null;
-                      _selected = null;
-                    }),
                   ),
                 ),
               )
@@ -485,6 +562,13 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
                   ),
                   data: (data) {
                     final rows = items(data['items']);
+                    if (rows.isEmpty && _search.isNotEmpty && _cursor == null) {
+                      return const BrandState(
+                        'No matching chats',
+                        'Try a different name or check the Archived tab.',
+                        icon: Icons.search_off_rounded,
+                      );
+                    }
                     if (rows.isEmpty && _cursor == null) {
                       if (_archived) {
                         return const BrandState(
@@ -516,15 +600,6 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.all(16),
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 14, left: 4),
-                            child: Text(
-                              _archived
-                                  ? 'Archived conversations'
-                                  : 'Conversations',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
                           if (_cursor != null)
                             TextButton(
                               onPressed: () => setState(() => _cursor = null),
@@ -533,7 +608,7 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
                           for (final chat in rows)
                             if (recordId(chat['id']) case final int id)
                               Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
+                                padding: EdgeInsets.zero,
                                 child: _InboxTile(
                                   chat: chat,
                                   selected: _selected?.id == id,
@@ -592,6 +667,32 @@ class _ChatsPageState extends ConsumerState<ChatsPage> {
   }
 }
 
+class _InboxAvatar extends ConsumerWidget {
+  const _InboxAvatar(this.name, this.path);
+
+  final String name;
+  final String? path;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final url = path;
+    final fallback = _ChatAvatar(name, size: 40);
+    if (url == null) return fallback;
+    final bytes = ref.watch(protectedMedia(url)).asData?.value;
+    if (bytes == null || bytes.isEmpty) return fallback;
+    return ClipOval(
+      child: Image.memory(
+        bytes,
+        width: 40,
+        height: 40,
+        cacheWidth: 160,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => fallback,
+      ),
+    );
+  }
+}
+
 class _InboxTile extends StatelessWidget {
   const _InboxTile({
     required this.chat,
@@ -610,10 +711,14 @@ class _InboxTile extends StatelessWidget {
     final name = _peerName(chat);
     final unread = recordId(chat['unread_count']) ?? 0;
     final date = _chatDate(chat['updated_at']);
+    final now = DateTime.now();
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
     final time = date == null
         ? null
-        : DateUtils.isSameDay(date, DateTime.now())
+        : DateUtils.isSameDay(date, now)
         ? _chatTimestamp(context, chat['updated_at'])
+        : DateUtils.isSameDay(date, yesterday)
+        ? 'Yesterday'
         : MaterialLocalizations.of(context).formatShortDate(date);
     final theme = Theme.of(context).textTheme;
     final preview = chat['preview'] as Json?;
@@ -627,19 +732,13 @@ class _InboxTile extends StatelessWidget {
       _ => 'View messages',
     };
     return Material(
-      color: selected
-          ? Brand.lavender
-          : (unread > 0 ? const Color(0xffffece9) : Colors.white),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Brand.radius),
-        side: const BorderSide(color: Brand.border),
-      ),
-      clipBehavior: Clip.antiAlias,
+      color: selected ? Brand.lavender : Colors.transparent,
+      shape: const Border(bottom: BorderSide(color: Brand.border)),
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
           child: Row(
             children: [
               if (selected)
@@ -649,7 +748,7 @@ class _InboxTile extends StatelessWidget {
                   child: Icon(Icons.check),
                 )
               else
-                _ChatAvatar(name),
+                _InboxAvatar(name, chat['peer_photo_path'] as String?),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -659,9 +758,9 @@ class _InboxTile extends StatelessWidget {
                       name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.titleMedium,
+                      style: theme.titleSmall,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       subtitle,
                       maxLines: 1,
@@ -1146,6 +1245,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
           );
       if (!mounted || !_currentAccount) return;
       _read = id;
+      ref.read(notificationRevision.notifier).changed();
       ref.invalidate(_chatPage(('me/conversations', null, false)));
     } on ApiFailure catch (error) {
       if (mounted &&
@@ -1213,49 +1313,88 @@ class _ConversationState extends ConsumerState<_Conversation> {
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 12),
-            for (final tool in const [
-              (
-                'topics',
-                Icons.lightbulb_outline,
-                'Give Us a Topic',
-                'Pick a question to talk about',
-              ),
-              (
-                'share',
-                Icons.ios_share_outlined,
-                'Share a Gist',
-                'Send a post into this chat',
-              ),
-              (
-                'games',
-                Icons.sports_esports_outlined,
-                'Games',
-                'Invite your connection to play',
-              ),
-              (
-                'collection',
-                Icons.bookmark_border,
-                'Shared Collection',
-                'Open gists you saved together',
-              ),
-            ])
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: BrandCard(
-                  padding: EdgeInsets.zero,
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: Brand.lavender,
-                      foregroundColor: Brand.plum,
-                      child: Icon(tool.$2),
-                    ),
-                    title: Text(tool.$3),
-                    subtitle: Text(tool.$4),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.pop(context, tool.$1),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const tools = [
+                  (
+                    'topics',
+                    Icons.lightbulb_outline,
+                    'Give Us a Topic',
+                    'Pick a question to talk about',
                   ),
-                ),
-              ),
+                  (
+                    'share',
+                    Icons.ios_share_outlined,
+                    'Share a Gist',
+                    'Send a post into this chat',
+                  ),
+                  (
+                    'games',
+                    Icons.sports_esports_outlined,
+                    'Games',
+                    'Invite your connection to play',
+                  ),
+                  (
+                    'collection',
+                    Icons.bookmark_border,
+                    'Shared Collection',
+                    'Open gists you saved together',
+                  ),
+                ];
+                const gap = 10.0;
+                final twoColumns =
+                    constraints.maxWidth >= 300 &&
+                    MediaQuery.textScalerOf(context).scale(14) <= 18;
+                final width = twoColumns
+                    ? (constraints.maxWidth - gap) / 2
+                    : constraints.maxWidth;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final tool in tools)
+                      SizedBox(
+                        width: width,
+                        child: BrandCard(
+                          padding: EdgeInsets.zero,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(Brand.radius),
+                            onTap: () => Navigator.pop(context, tool.$1),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  CircleAvatar(
+                                    radius: 17,
+                                    backgroundColor: Brand.lavender,
+                                    foregroundColor: Brand.plum,
+                                    child: Icon(tool.$2, size: 19),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    tool.$3,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    tool.$4,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -1301,6 +1440,98 @@ class _ConversationState extends ConsumerState<_Conversation> {
       if (mounted && _currentAccount) {
         socialMessage(context, socialError(error));
       }
+    }
+  }
+
+  bool _sendingGameAction = false;
+  (int, String, int)? _lastGameCommand;
+  String? _gameRequestId;
+  final _resolvedInvitations = <int>{};
+
+  Widget? _invitationActions(Json message, bool ready) {
+    final invitation = message['game_invitation'];
+    if (!ready ||
+        invitation is! Json ||
+        _resolvedInvitations.contains(recordId(invitation['id']))) {
+      return null;
+    }
+    return Wrap(
+      spacing: 8,
+      children: [
+        if (invitation['invited_by_you'] == true)
+          TextButton(
+            onPressed: _sendingGameAction
+                ? null
+                : () => _answerInvitation(invitation, 'cancel'),
+            child: const Text('Cancel invitation'),
+          )
+        else ...[
+          FilledButton(
+            onPressed: _sendingGameAction
+                ? null
+                : () => _answerInvitation(invitation, 'accept'),
+            child: const Text('Accept'),
+          ),
+          TextButton(
+            onPressed: _sendingGameAction
+                ? null
+                : () => _answerInvitation(invitation, 'decline'),
+            child: const Text('Decline'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _answerInvitation(Json game, String action) async {
+    final id = recordId(game['id']);
+    final revision = recordId(game['revision']);
+    final round = recordId(game['round']);
+    if (!_currentAccount ||
+        _revoked ||
+        _sendingGameAction ||
+        id == null ||
+        revision == null ||
+        round == null ||
+        _resolvedInvitations.contains(id)) {
+      return;
+    }
+    final command = (id, action, revision);
+    if (command != _lastGameCommand) {
+      _lastGameCommand = command;
+      _gameRequestId = _uuid();
+    }
+    setState(() => _sendingGameAction = true);
+    try {
+      await ref
+          .read(authRepositoryProvider)
+          .accountData(
+            '$_path/games/$id/actions',
+            method: 'POST',
+            body: {
+              'action': action,
+              'revision': revision,
+              'round': round,
+              'request_id': _gameRequestId,
+            },
+            cancel: _cancel,
+          );
+      if (!mounted || !_currentAccount) return;
+      setState(() => _resolvedInvitations.add(id));
+      _lastGameCommand = null;
+      ref.invalidate(socialData('$_path/games'));
+      _refresh();
+      if (action == 'accept') {
+        await openChatGames(context, widget.owner, widget.id, invitation: id);
+      }
+    } catch (error) {
+      if (!mounted || !_currentAccount) return;
+      socialMessage(context, socialError(error));
+      if (error is ApiFailure && [401, 403, 404, 409].contains(error.status)) {
+        _refresh();
+      }
+    } finally {
+      if (mounted) setState(() => _sendingGameAction = false);
     }
   }
 
@@ -1667,6 +1898,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                           recordId(message['id'])!,
                                         )
                                       : null,
+                                  invitationActions: _invitationActions(
+                                    message,
+                                    ready,
+                                  ),
                                   onOpenGame: message['activity'] == 'game'
                                       ? () => openChatGames(
                                           context,
@@ -1939,6 +2174,7 @@ class _MessageBubble extends StatelessWidget {
     this.status,
     this.onSaveGist,
     this.onOpenGame,
+    this.invitationActions,
     this.onReport,
   });
   final Json message;
@@ -1949,6 +2185,7 @@ class _MessageBubble extends StatelessWidget {
   final VoidCallback? onReply;
   final VoidCallback? onSaveGist;
   final VoidCallback? onOpenGame;
+  final Widget? invitationActions;
   final VoidCallback? onReport;
   final ValueChanged<bool>? onVoiceActive;
   final Future<Uint8List> Function(String, CancelToken)? loadAudio;
@@ -1999,8 +2236,9 @@ class _MessageBubble extends StatelessWidget {
                       'Game invitation: ',
                       '',
                     ),
-                    action: onOpenGame,
+                    action: invitationActions == null ? onOpenGame : null,
                     actionLabel: 'Open games',
+                    extra: invitationActions,
                   ),
                 if (deleted ||
                     (!['topic', 'game'].contains(message['activity']) &&
@@ -2087,10 +2325,12 @@ class _ActivityBubble extends StatelessWidget {
     required this.title,
     required this.action,
     required this.actionLabel,
+    this.extra,
   });
   final IconData icon;
   final String label, title, actionLabel;
   final VoidCallback? action;
+  final Widget? extra;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -2118,6 +2358,7 @@ class _ActivityBubble extends StatelessWidget {
         Text(title, style: Theme.of(context).textTheme.titleMedium),
         if (action != null)
           TextButton(onPressed: action, child: Text(actionLabel)),
+        ?extra,
       ],
     ),
   );

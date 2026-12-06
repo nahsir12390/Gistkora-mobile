@@ -7,6 +7,31 @@ import '../../design/brand.dart';
 import '../auth/session.dart';
 import '../social/social_api.dart';
 
+final _topicDecks = Provider<Map<(int, String), _TopicDeck>>((ref) {
+  ref.watch(sessionProvider.select((session) => session.value));
+  return {};
+});
+
+class _TopicDeck {
+  List<String> _remaining = [];
+  String? _last;
+
+  String draw(List<String> ids) {
+    _remaining.removeWhere((id) => !ids.contains(id));
+    if (_remaining.isEmpty) {
+      _remaining = [...ids]..shuffle();
+      if (_remaining.length > 1 && _remaining.last == _last) {
+        final first = _remaining.first;
+        _remaining[0] = _remaining.last;
+        _remaining[_remaining.length - 1] = first;
+      }
+    }
+    final id = _remaining.removeLast();
+    _last = id;
+    return id;
+  }
+}
+
 Future<Json?> openConversationTopics(
   BuildContext context, {
   required int conversation,
@@ -38,7 +63,7 @@ class _ConversationTopicsState extends ConsumerState<_ConversationTopics> {
   String? _category;
   String? _requestId;
   String? _error;
-  int _position = 0;
+  final _shown = <String, String>{};
   bool _sending = false;
 
   String get _path => 'conversations/${widget.conversation}/topics';
@@ -85,9 +110,9 @@ class _ConversationTopicsState extends ConsumerState<_ConversationTopics> {
     }
   }
 
-  void _choose(String category, int position) => setState(() {
+  void _choose(String category, {bool another = false}) => setState(() {
     _category = category;
-    _position = position;
+    if (another) _shown.remove(category);
     _requestId = null;
     _error = null;
   });
@@ -146,8 +171,22 @@ class _ConversationTopicsState extends ConsumerState<_ConversationTopics> {
                           .firstOrNull ??
                       categories.first;
                   final topics = items(current['topics']);
-                  final position = _position % topics.length;
-                  final question = topics[position];
+                  final categoryId = current['id'] as String;
+                  final ids = topics
+                      .map((topic) => topic['id'] as String)
+                      .toList();
+                  final decks = ref.watch(_topicDecks);
+                  final key = (widget.conversation, categoryId);
+                  if (!decks.containsKey(key) && decks.length >= 100) {
+                    decks.remove(decks.keys.first);
+                  }
+                  final deck = decks.putIfAbsent(key, _TopicDeck.new);
+                  final shown = _shown[categoryId];
+                  final id = ids.contains(shown) ? shown! : deck.draw(ids);
+                  _shown[categoryId] = id;
+                  final question = topics.firstWhere(
+                    (topic) => topic['id'] == id,
+                  );
                   return ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
@@ -161,7 +200,7 @@ class _ConversationTopicsState extends ConsumerState<_ConversationTopics> {
                               selected: current['id'] == category['id'],
                               onSelected: _sending
                                   ? null
-                                  : (_) => _choose(category['id'] as String, 0),
+                                  : (_) => _choose(category['id'] as String),
                             ),
                         ],
                       ),
@@ -203,10 +242,7 @@ class _ConversationTopicsState extends ConsumerState<_ConversationTopics> {
                         secondary: true,
                         onPressed: _sending || topics.length < 2
                             ? null
-                            : () => _choose(
-                                current['id'] as String,
-                                position + 1,
-                              ),
+                            : () => _choose(categoryId, another: true),
                       ),
                       if (_error case final error?)
                         Padding(

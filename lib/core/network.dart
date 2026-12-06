@@ -153,7 +153,15 @@ class ApiClient {
     final allowed = RegExp(
       r'^/api/v1/(me/profile/photo|me/dating/photo|me/dating/(?:likes|matches)/[0-9]+/photo|dating/discover/[0-9]+/photo|profiles/[A-Za-z0-9_]{3,24}/photo|posts/[0-9]+/media/[0-9]+)$',
     );
-    if (!allowed.hasMatch(path)) {
+    final versioned = RegExp(
+      r'^/api/v1/(?:me/dating/(?:likes|matches)/[0-9]+/photo|dating/discover/[0-9]+/photo)\?source=[0-9a-f-]{36}$',
+    );
+    final ownerPreview = RegExp(
+      r'^/api/v1/me/profile/photo\?r=(?:initial|[0-9a-f-]{36})$',
+    );
+    if (!allowed.hasMatch(path) &&
+        !versioned.hasMatch(path) &&
+        !ownerPreview.hasMatch(path)) {
       throw const ApiFailure('Invalid image location.');
     }
     return _protectedBytes(path, token, cancel);

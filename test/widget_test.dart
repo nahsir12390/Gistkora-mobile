@@ -77,6 +77,7 @@ void main() {
                     {'name': 'Campus circle', 'description': 'A community'},
                   ],
                 },
+                'me/posts' => {'items': []},
                 'me/profile' => {
                   'display_name': 'Test Member',
                   'username': 'test_member',
@@ -94,7 +95,7 @@ void main() {
       await tester.tap(find.text('Share a gist'));
       await tester.pumpAndSettle();
       expect(find.text('Only me'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Discover'));
       await tester.pumpAndSettle();

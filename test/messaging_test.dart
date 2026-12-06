@@ -19,6 +19,9 @@ class _ChatsRepository extends AuthRepository {
   final sentIds = <Object?>[];
   int reads = 0;
   int historyReads = 0;
+  final searches = <String>[];
+  bool pendingInvitation = false;
+  final gameActions = <Object?>[];
   bool emptyInbox = false;
   bool archived = false;
   bool cleared = false;
@@ -29,6 +32,7 @@ class _ChatsRepository extends AuthRepository {
   bool paginate = false;
   bool olderUnavailable = false;
   bool previewEnabled = false;
+  String previewText = 'Catch up later?';
   Completer<Map<String, dynamic>>? pendingHistory;
 
   @override
@@ -44,16 +48,21 @@ class _ChatsRepository extends AuthRepository {
     if (path == 'me') return {if (accountId != null) 'id': accountId};
     if (path == 'me/conversations') {
       reads++;
+      final search = query?['search'] as String?;
+      if (search != null) searches.add(search);
       return {
         'items': [
-          if (!emptyInbox && !cleared && (query?['archived'] == 1) == archived)
+          if (!emptyInbox &&
+              !cleared &&
+              (query?['archived'] == 1) == archived &&
+              (search == null || 'ada'.contains(search.toLowerCase())))
             {
               'id': 4,
               'peer_display_name': 'Ada',
               'unread_count': unread,
               'last_message_id': 1,
               if (previewEnabled)
-                'preview': {'text': 'Catch up later?', 'outgoing': true},
+                'preview': {'text': previewText, 'outgoing': true},
             },
         ],
       };
@@ -97,6 +106,11 @@ class _ChatsRepository extends AuthRepository {
         'message': {'id': 3, 'sender_id': 7, 'body': 'Hello'},
       };
     }
+    if (path == 'conversations/4/games/7/actions' && method == 'POST') {
+      gameActions.add(body);
+      pendingInvitation = false;
+      return {};
+    }
     if (path == 'conversations/4/messages') {
       historyReads++;
       if (pendingHistory case final pending?) return pending.future;
@@ -114,7 +128,18 @@ class _ChatsRepository extends AuthRepository {
           {
             'id': paginate ? 2 : 1,
             'sender_id': 9,
-            'body': 'Private message',
+            'body': pendingInvitation
+                ? 'Game invitation: Truth or Dare'
+                : 'Private message',
+            if (pendingInvitation) ...{
+              'activity': 'game',
+              'game_invitation': {
+                'id': 7,
+                'revision': 0,
+                'round': 1,
+                'invited_by_you': false,
+              },
+            },
             'created_at': '2026-11-30 12:00:00',
           },
         ],
@@ -162,6 +187,67 @@ void main() {
     expect(find.text('Share a Gist'), findsOneWidget);
     expect(find.text('Shared Collection'), findsOneWidget);
     expect(find.text('Games'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an incoming notification hint refreshes the inbox preview', (
+    tester,
+  ) async {
+    final signals = StreamController<ChatSignal>();
+    addTearDown(signals.close);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final repo = _ChatsRepository()..previewEnabled = true;
+    await _launch(tester, repo, enabled: true, signals: signals.stream);
+    expect(find.text('You: Catch up later?'), findsOneWidget);
+    repo.previewText = 'Latest message';
+    signals.add((
+      revision: 1,
+      typingConversation: null,
+      notificationOnly: true,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('You: Latest message'), findsOneWidget);
+    expect(find.text('You: Catch up later?'), findsNothing);
+    final reads = repo.reads;
+    signals.add((revision: 2, typingConversation: 4, notificationOnly: false));
+    await tester.pumpAndSettle();
+    expect(repo.reads, reads);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('chat search waits for typing to stop and uses server results', (
+    tester,
+  ) async {
+    final repo = _ChatsRepository();
+    await _launch(tester, repo, enabled: true);
+    final search = find.widgetWithText(TextField, 'Search chats');
+    await tester.enterText(search, 'Z');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(search, 'Zed');
+    await tester.pump(const Duration(milliseconds: 299));
+    expect(repo.searches, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pumpAndSettle();
+    expect(repo.searches, ['Zed']);
+    expect(find.text('No matching chats'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear chat search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ada'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a game invitation can be declined from its chat bubble', (
+    tester,
+  ) async {
+    final repo = _ChatsRepository()..pendingInvitation = true;
+    await _launch(tester, repo, enabled: true);
+    await tester.tap(find.text('Ada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Decline'));
+    await tester.pumpAndSettle();
+    expect(repo.gameActions, [containsPair('action', 'decline')]);
+    expect(repo.gameActions.single, containsPair('revision', 0));
+    expect(find.text('Decline'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

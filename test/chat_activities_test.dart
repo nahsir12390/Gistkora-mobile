@@ -153,17 +153,26 @@ void main() {
         owner: _owner,
       );
     });
-    expect(find.text('What made your day?'), findsOneWidget);
+    final first = find.text('What made your day?').evaluate().isNotEmpty
+        ? 'What made your day?'
+        : 'What makes you laugh?';
+    final second = first == 'What made your day?'
+        ? 'What makes you laugh?'
+        : 'What made your day?';
     await tester.tap(find.text('Another topic'));
     await tester.pumpAndSettle();
-    expect(find.text('What makes you laugh?'), findsOneWidget);
+    expect(find.text(first), findsNothing);
+    expect(find.text(second), findsOneWidget);
     await tester.tap(find.text('Share in chat'));
     await tester.pumpAndSettle();
     expect(find.text('Offline'), findsOneWidget);
     await tester.tap(find.text('Share in chat'));
     await tester.pumpAndSettle();
     expect(attempts.first, attempts.last);
-    expect(attempts.last['topic_id'], 'fun-2');
+    expect(
+      attempts.last['topic_id'],
+      second == 'What made your day?' ? 'fun-1' : 'fun-2',
+    );
     expect(shared?['id'], 5);
   });
 
@@ -281,7 +290,11 @@ void main() {
     expect(find.text('How do you relax?'), findsOneWidget);
     await tester.tap(find.text('Books').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Music').last);
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Music'));
+    await tester.tap(find.text('Music'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Submit choices'));
     await tester.tap(find.text('Submit choices'));

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gistkora/core/network.dart';
 import 'package:gistkora/features/auth/session.dart';
 import 'package:gistkora/features/notifications/android_push.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Platform implements AndroidPushPlatform {
   _Platform(this.allowed);
@@ -56,6 +57,37 @@ class _Repo extends AuthRepository {
 }
 
 void main() {
+  testWidgets('first phone-alert prompt remembers a decline', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = _Repo();
+    final platform = _Platform(true);
+    Widget app() => ProviderScope(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(repo),
+        androidPushPlatform.overrideWithValue(platform),
+        sessionProvider.overrideWith(
+          (_) async => const AccountSession(false, true, 'verified', {
+            'background_push': true,
+          }),
+        ),
+      ],
+      child: const MaterialApp(
+        home: Scaffold(body: FirstPushPrompt(active: true)),
+      ),
+    );
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(find.text('Enable phone alerts?'), findsOneWidget);
+    expect(platform.prompted, isFalse);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(find.text('Enable phone alerts?'), findsNothing);
+    expect(repo.changes, isEmpty);
+  });
+
   for (final allowed in [true, false]) {
     testWidgets('push opt-in respects Android permission ($allowed)', (
       tester,

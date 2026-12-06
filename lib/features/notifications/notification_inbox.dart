@@ -12,6 +12,7 @@ import '../messaging/chat_realtime.dart';
 import '../messaging/chats.dart';
 import '../social/profiles.dart';
 import '../social/social_api.dart';
+import '../social/social_feed.dart' show GistDetails;
 import 'android_push.dart';
 
 bool _available(AsyncValue<AccountSession?> session) =>
@@ -28,19 +29,21 @@ final _notices = FutureProvider.autoDispose.family<Json, (String, String?)>((
     throw const ApiFailure('Notifications are unavailable.');
   }
   ref.watch(relationshipRevision);
+  ref.watch(notificationRevision);
   final cancel = CancelToken();
   ref.onDispose(cancel.cancel);
   return ref
       .watch(authRepositoryProvider)
       .accountData(
         'me/notifications${request.$1}',
-        query: request.$2 == null ? null : {'cursor': request.$2},
+        query: request.$2 == null
+            ? null
+            : {'view': 'activity', 'filter': request.$2},
         cancel: cancel,
       );
 }, retry: (_, _) => null);
 
 final _unread = _notices(('/unread-count', null));
-final _firstPage = _notices(('', null));
 
 Future<void> _openNoticeDestination(
   BuildContext context,
@@ -60,6 +63,20 @@ Future<void> _openNoticeDestination(
           ref,
           int.parse(id),
           invitation: recordId(notice['game_id']),
+        );
+      }
+    case 'post_published':
+      final match = RegExp(r'^/api/v1/posts/([1-9][0-9]{0,17})$')
+          .firstMatch(path);
+      if (match != null) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => GistDetails(
+              {'id': int.parse(match.group(1)!)},
+              const {},
+              (_) {},
+            ),
+          ),
         );
       }
     case 'connection_request'
@@ -96,6 +113,73 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
   AccountSession? _owner;
   int? _lastUnread;
   bool _queuedRefresh = false;
+
+  OverlayEntry? _foregroundBanner;
+  Timer? _bannerTimer;
+
+  void _dismissBanner() {
+    _bannerTimer?.cancel();
+    _foregroundBanner?.remove();
+    _foregroundBanner?.dispose();
+    _foregroundBanner = null;
+  }
+
+  void _showForegroundBanner(int id, AccountSession owner) {
+    _dismissBanner();
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final entry = OverlayEntry(
+      builder: (context) => Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: SafeArea(
+          bottom: false,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Material(
+                  color: Brand.cream,
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(Brand.radius),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: ListTile(
+                      leading: const Icon(
+                        Icons.notifications_outlined,
+                        color: Brand.actionInk,
+                      ),
+                      title: const Text('You have a new notification.'),
+                      subtitle: TextButton(
+                        onPressed: () {
+                          _dismissBanner();
+                          unawaited(_openPush(id, owner));
+                        },
+                        style: TextButton.styleFrom(
+                          alignment: Alignment.centerLeft,
+                        ),
+                        child: const Text('Open'),
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'Dismiss notification',
+                        onPressed: _dismissBanner,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    _foregroundBanner = entry;
+    overlay.insert(entry);
+    _bannerTimer = Timer(const Duration(seconds: 5), _dismissBanner);
+  }
 
   Future<void> _playSound() async {
     try {
@@ -152,6 +236,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
 
   @override
   void dispose() {
+    _dismissBanner();
     _opening?.cancel();
     _poll.cancel();
     _lifecycle.dispose();
@@ -162,6 +247,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
     if (!identical(_owner, session.value)) {
+      _dismissBanner();
       _opening?.cancel();
       _opening = null;
       _owner = session.value;
@@ -174,15 +260,8 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
       final owner = session.value;
       if (notice == null || owner == null) return;
       if (notice.foreground) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('You have a new notification.'),
-            action: SnackBarAction(
-              label: 'Open',
-              onPressed: () => _openPush(notice.id, owner),
-            ),
-          ),
-        );
+        _showForegroundBanner(notice.id, owner);
+        _refresh();
       } else {
         unawaited(_openPush(notice.id, owner));
       }
@@ -259,9 +338,48 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
   final _older = <Json>[];
   final _read = <int>{};
   bool _paging = false;
+  late final Timer _activityPoll;
+  late final AppLifecycleListener _activityLifecycle;
+  bool _refreshQueued = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _activityLifecycle = AppLifecycleListener(onResume: _refreshLive);
+    _activityPoll = Timer.periodic(
+      const Duration(seconds: 12),
+      (_) => _refreshLive(),
+    );
+  }
+
+  void _refreshLive() {
+    if (!mounted ||
+        !_current ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (_busy || ref.read(_firstPage).isLoading) {
+      _refreshQueued = true;
+      return;
+    }
+    _refreshQueued = false;
+    ref.invalidate(_firstPage);
+    ref.invalidate(_unread);
+  }
 
   bool _busy = false;
   String? _next;
+  String _filter = 'all';
+
+  static const _filters = {
+    'all': 'All',
+    'connections': 'Connections',
+    'dating': 'Dating',
+    'games': 'Games',
+  };
+
+  FutureProvider<Json> get _firstPage => _notices(('', _filter));
 
   bool get _current {
     final state = ref.read(sessionProvider);
@@ -270,6 +388,8 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
 
   @override
   void dispose() {
+    _activityPoll.cancel();
+    _activityLifecycle.dispose();
     _cancel.cancel();
     super.dispose();
   }
@@ -295,16 +415,22 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
   Future<void> _loadMore(String cursor) async {
     if (_busy || !_current) return;
     final revision = ref.read(relationshipRevision);
+    final activityRevision = ref.read(notificationRevision);
+    final filter = _filter;
     setState(() => _busy = true);
     try {
       final page = await ref
           .read(authRepositoryProvider)
           .accountData(
             'me/notifications',
-            query: {'cursor': cursor},
+            query: {'view': 'activity', 'filter': filter, 'cursor': cursor},
             cancel: _cancel,
           );
-      if (!mounted || !_current || revision != ref.read(relationshipRevision)) {
+      if (!mounted ||
+          !_current ||
+          filter != _filter ||
+          activityRevision != ref.read(notificationRevision) ||
+          revision != ref.read(relationshipRevision)) {
         return;
       }
       setState(() {
@@ -316,7 +442,10 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
     } catch (error) {
       if (mounted && _current) socialMessage(context, socialError(error));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_refreshQueued) _refreshLive();
+      }
     }
   }
 
@@ -348,6 +477,15 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
       });
       ref.invalidate(_unread);
       if (id != null) await _openNoticeDestination(context, ref, notice);
+      if (mounted && _current) {
+        setState(() {
+          _older.clear();
+          _paging = false;
+          _next = null;
+        });
+        ref.invalidate(_firstPage);
+        ref.invalidate(_unread);
+      }
     } catch (error) {
       if (!mounted || !_current) return;
       if (error is ApiFailure && error.status == 404) {
@@ -361,7 +499,10 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
       }
       socialMessage(context, socialError(error));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_refreshQueued) _refreshLive();
+      }
     }
   }
 
@@ -374,29 +515,44 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
       _paging = false;
       _next = null;
     });
+    ref.listen(notificationRevision, (_, _) {
+      _older.clear();
+      _read.clear();
+      _paging = false;
+      _next = null;
+    });
     if (available) {
+      ref.listen(_firstPage, (_, next) {
+        if (_refreshQueued && !next.isLoading) scheduleMicrotask(_refreshLive);
+      });
       ref.listen(chatChanges, (_, next) {
-        if (!_busy &&
-            !_paging &&
-            next.hasValue &&
-            !next.isLoading &&
-            next.value?.typingConversation == null &&
-            ModalRoute.of(context)?.isCurrent == true) {
-          ref.invalidate(_firstPage);
-          ref.invalidate(_unread);
+        if (next.asData?.value case final signal?
+            when signal.typingConversation == null) {
+          _refreshLive();
         }
+      });
+      ref.listen(androidPushNotices, (_, next) {
+        if (next.asData?.value.foreground == true) _refreshLive();
       });
     }
     final state = available ? ref.watch(_firstPage) : null;
     final page = state?.value;
-    final rows = <int, Json>{
-      for (final notice in [...items(page?['items']), ..._older])
-        if (recordId(notice['id']) case final int id) id: notice,
-    };
+    final rows = <Object, Json>{};
+    for (final notice in [...items(page?['items']), ..._older]) {
+      if (recordId(notice['id']) case final int id) {
+        final path = notice['path'];
+        final isConversation =
+            notice['activity_count'] != null &&
+            notice['activity_kind'] != 'game_invitation' &&
+            path is String &&
+            path.startsWith('/api/v1/conversations/');
+        rows.putIfAbsent(isConversation ? path : id, () => notice);
+      }
+    }
     final next = _paging ? _next : page?['next_cursor'];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Notifications'),
+        title: const Text('Activity'),
         actions: [
           if (available) const PushSettingsButton(),
           if (available &&
@@ -427,20 +583,48 @@ class _NotificationInboxState extends ConsumerState<NotificationInbox> {
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(16),
                   children: [
-                    const PendingConnectionRequests(),
-                    if (rows.isNotEmpty) const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final filter in _filters.entries)
+                          ChoiceChip(
+                            label: Text(filter.value),
+                            selected: _filter == filter.key,
+                            onSelected: _busy
+                                ? null
+                                : (selected) {
+                                    if (!selected) return;
+                                    setState(() {
+                                      _filter = filter.key;
+                                      _older.clear();
+                                      _read.clear();
+                                      _paging = false;
+                                      _next = null;
+                                    });
+                                  },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (_filter == 'all') const PendingConnectionRequests(),
                     if (rows.isEmpty)
-                      const BrandState(
-                        'No notifications yet',
+                      BrandState(
+                        _filter == 'all'
+                            ? 'No activity yet'
+                            : 'No ${_filters[_filter]!.toLowerCase()} activity yet',
                         'New activity will appear here.',
                       ),
-                    for (final MapEntry(:key, value: notice) in rows.entries)
-                      _NoticeTile(
-                        notice: notice,
-                        unread:
-                            notice['read_at'] == null && !_read.contains(key),
-                        onTap: _busy ? null : () => _open(key),
-                      ),
+                    for (final notice in rows.values)
+                      if (recordId(notice['id']) case final int id)
+                        _NoticeTile(
+                          notice: notice,
+                          unread:
+                              !_read.contains(id) &&
+                              ((recordId(notice['unread_count']) ??
+                                      (notice['read_at'] == null ? 1 : 0)) >
+                                  0),
+                          onTap: _busy ? null : () => _open(id),
+                        ),
                     if (next is String)
                       BrandButton(
                         'Older notifications',
@@ -463,7 +647,10 @@ class _NoticeTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (label, icon) = switch (notice['category']) {
+    final kind = notice['activity_kind'] ?? notice['category'];
+    final (label, icon) = switch (kind) {
+      'game_invitation' => ('Game invitation', Icons.sports_esports_outlined),
+      'post_published' => ('New gist', Icons.forum_outlined),
       'private_message' => ('New message', Icons.chat_bubble_outline_rounded),
       'voice_note' => ('New voice note', Icons.mic_none_rounded),
       'connection_request' => (
@@ -486,6 +673,36 @@ class _NoticeTile extends StatelessWidget {
       RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(stamp) ? stamp : '${stamp}Z',
     )?.toLocal();
     final formats = MaterialLocalizations.of(context);
+    final now = DateTime.now();
+    final elapsed = date == null ? null : now.difference(date);
+    final timestamp = elapsed == null || date == null
+        ? null
+        : elapsed.inMinutes < 1
+        ? 'Just now'
+        : elapsed.inHours < 1
+        ? '${elapsed.inMinutes}m ago'
+        : DateUtils.isSameDay(date, now)
+        ? '${elapsed.inHours}h ago'
+        : formats.formatShortDate(date);
+    final actor = (notice['actor_name'] as String?)?.trim();
+    final actorAvailable = actor != null && actor.isNotEmpty;
+    final count = recordId(notice['activity_count']) ?? 1;
+    final unreadCount = recordId(notice['unread_count']) ?? 0;
+    final description = switch (kind) {
+      'game_invitation' => 'Invited you to play',
+      'private_message' || 'voice_note' when unread && unreadCount > 1 =>
+        'Sent you $unreadCount new messages',
+      'private_message' || 'voice_note' when count > 1 => '$count messages',
+      'private_message' => 'Sent you a message',
+      'voice_note' => 'Sent you a voice note',
+      'connection_request' => 'Sent you a connection request',
+      'connection_accepted' => 'Accepted your connection request',
+      _ => null,
+    };
+    final details = [
+      if (description != null && (actorAvailable || count > 1)) description,
+      ?timestamp,
+    ].join(' ? ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -499,14 +716,10 @@ class _NoticeTile extends StatelessWidget {
           onTap: onTap,
           leading: Icon(icon, color: Brand.actionInk),
           title: Text(
-            label,
-            style: const TextStyle(fontWeight: FontWeight.w700),
+            actorAvailable ? actor : label,
+            style: Theme.of(context).textTheme.titleSmall,
           ),
-          subtitle: date == null
-              ? null
-              : Text(
-                  '${formats.formatShortDate(date)} ${formats.formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
-                ),
+          subtitle: details.isEmpty ? null : Text(details),
           trailing: unread
               ? const Icon(
                   Icons.circle,

@@ -123,7 +123,14 @@ class SocialProfile extends ConsumerWidget {
               return RefreshIndicator(
                 onRefresh: () async {
                   ref.invalidate(provider);
-                  if (own) ref.invalidate(socialData('me/network-summary'));
+                  if (own) {
+                    ref.invalidate(socialData('me/network-summary'));
+                    ref.invalidate(homeDataProvider(('me/posts', null)));
+                  } else if (handle != null) {
+                    ref.invalidate(
+                      homeDataProvider(('profiles/$handle/posts', null)),
+                    );
+                  }
                   try {
                     await ref.read(provider.future);
                   } catch (_) {}
@@ -394,36 +401,10 @@ class SocialProfile extends ConsumerWidget {
                         },
                       ),
                     if (own || handle != null) ...[
-                      const SizedBox(height: 12),
-                      BrandCard(
-                        padding: EdgeInsets.zero,
-                        child: ListTile(
-                          leading: const Icon(
-                            Icons.grid_view_rounded,
-                            color: Brand.actionInk,
-                          ),
-                          title: Text(own ? 'My gists' : 'View gists'),
-                          subtitle: const Text(
-                            'Posts and conversations',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w400,
-                              color: Brand.muted,
-                            ),
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => SocialFeed(
-                                path: own
-                                    ? 'me/posts'
-                                    : 'profiles/$handle/posts',
-                                title: own ? 'My gists' : 'Gists',
-                              ),
-                            ),
-                          ),
-                        ),
+                      const SizedBox(height: 16),
+                      _ProfileGists(
+                        path: own ? 'me/posts' : 'profiles/$handle/posts',
+                        title: own ? 'My gists' : 'Gists',
                       ),
                     ],
                   ],
@@ -431,6 +412,68 @@ class SocialProfile extends ConsumerWidget {
               );
             },
           ),
+    );
+  }
+}
+
+class _ProfileGists extends ConsumerWidget {
+  const _ProfileGists({required this.path, required this.title});
+
+  final String path, title;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = homeDataProvider((path, null));
+    final resource = ref.watch(provider);
+    final limits = (resource.value?['limits'] as Json?) ?? const {};
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        resource.when(
+          skipLoadingOnReload: false,
+          loading: () => const LinearProgressIndicator(),
+          error: (_, _) => TextButton(
+            onPressed: () => ref.invalidate(provider),
+            child: const Text('Retry gists'),
+          ),
+          data: (data) {
+            final posts = items(data['items'])
+                .where((post) => recordId(post['id']) != null)
+                .toList();
+            if (posts.isEmpty) return const Text('No gists to show yet.');
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final post in posts.take(3))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: GistCard(
+                      post,
+                      key: ValueKey(post['id']),
+                      limits: limits,
+                      onChange: (_) => ref.invalidate(provider),
+                    ),
+                  ),
+                if (posts.length > 3 || data['next_cursor'] is String)
+                  TextButton(
+                    onPressed: () async {
+                      await Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => SocialFeed(path: path, title: title),
+                        ),
+                      );
+                      if (context.mounted) ref.invalidate(provider);
+                    },
+                    child: const Text('View all gists'),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 }
@@ -451,6 +494,8 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
 
   Future<void> _mutate(String suffix, String method) async {
     if (_busy) return;
+    final owner = ref.read(sessionProvider).value;
+    if (owner == null || owner.restricted) return;
     if (suffix == 'connection' && method == 'DELETE') {
       if (!await confirmAction(
             context,
@@ -463,9 +508,23 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
     }
     setState(() => _busy = true);
     try {
+      String? introduction;
+      if (suffix == 'connection' && method == 'PUT') {
+        introduction = await composeConnectionIntroduction(context);
+        if (introduction == null) return;
+      }
+      if (!mounted || !identical(owner, ref.read(sessionProvider).value)) {
+        return;
+      }
       await ref
           .read(authRepositoryProvider)
-          .accountData('$_base/$suffix', method: method);
+          .accountData(
+            '$_base/$suffix',
+            method: method,
+            body: introduction?.isNotEmpty == true
+                ? {'introduction': introduction}
+                : null,
+          );
       if (!mounted) return;
       if (suffix == 'block' || (suffix == 'connection' && method == 'DELETE')) {
         ref.read(relationshipRevision.notifier).changed();
@@ -628,35 +687,6 @@ class _RelationshipControlsState extends ConsumerState<RelationshipControls> {
   }
 }
 
-class ProfileEditSettings extends ConsumerWidget {
-  const ProfileEditSettings({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final provider = socialData('me/profile');
-    return ref
-        .watch(provider)
-        .when(
-          data: _EditProfile.new,
-          loading: () => Scaffold(
-            appBar: AppBar(title: const Text('Edit profile')),
-            body: const BrandSkeleton(),
-          ),
-          error: (error, _) => Scaffold(
-            appBar: AppBar(title: const Text('Edit profile')),
-            body: BrandState(
-              'Could not load profile',
-              socialError(error),
-              action: BrandButton(
-                'Retry',
-                onPressed: () => ref.invalidate(provider),
-              ),
-            ),
-          ),
-        );
-  }
-}
-
 class _EditProfile extends ConsumerStatefulWidget {
   const _EditProfile(this.profile);
   final Json profile;
@@ -786,6 +816,7 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
       }
     } finally {
       if (mounted) {
+        ref.read(datingRevision.notifier).changed();
         ref.invalidate(socialData('me/profile'));
         ref.invalidate(protectedMedia('/api/v1/me/profile/photo'));
         ref.invalidate(homeDataProvider);
@@ -911,6 +942,9 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
               ),
               SwitchListTile(
                 title: const Text('Public profile'),
+                subtitle: const Text(
+                  'Allow other eligible users to view your profile.',
+                ),
                 value: _public,
                 onChanged: _busy
                     ? null
@@ -918,6 +952,9 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
               ),
               SwitchListTile(
                 title: const Text('Show me in Discover'),
+                subtitle: const Text(
+                  'Allow new people to find your public profile in Discover.',
+                ),
                 value: _public && _discoverable,
                 onChanged: _busy || !_public
                     ? null
@@ -925,6 +962,9 @@ class _EditProfileState extends ConsumerState<_EditProfile> {
               ),
               SwitchListTile(
                 title: const Text('Show interests on my profile'),
+                subtitle: const Text(
+                  'Let people who can view your profile see your interests.',
+                ),
                 value: _showInterests,
                 onChanged: _busy
                     ? null
@@ -982,6 +1022,7 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
   bool _shared = false, _loading = true;
   String? _cursor, _error;
   final _rows = <Json>[];
+  final _pendingActions = <int>{};
 
   @override
   void initState() {
@@ -1019,6 +1060,7 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
     if (!reset && (_request != null || _cursor == null)) return;
     _request?.cancel();
     final request = CancelToken();
+    final owner = ref.read(sessionProvider).asData?.value;
     _request = request;
     setState(() {
       _error = null;
@@ -1040,14 +1082,18 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
               if (!reset) 'cursor': _cursor,
             },
           );
-      if (mounted && !request.isCancelled) {
+      if (mounted &&
+          !request.isCancelled &&
+          identical(owner, ref.read(sessionProvider).asData?.value)) {
         setState(() {
           _rows.addAll(items(page['items']));
           _cursor = page['next_cursor'] as String?;
         });
       }
     } catch (error) {
-      if (mounted && !request.isCancelled) {
+      if (mounted &&
+          !request.isCancelled &&
+          identical(owner, ref.read(sessionProvider).asData?.value)) {
         setState(() => _error = socialError(error));
       }
     } finally {
@@ -1060,8 +1106,129 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
     }
   }
 
+  Future<void> _connectionAction(int peer, {required bool accept}) async {
+    final owner = ref.read(sessionProvider).asData?.value;
+    if (owner == null || owner.restricted || _pendingActions.contains(peer)) {
+      return;
+    }
+    setState(() => _pendingActions.add(peer));
+    try {
+      final introduction = accept
+          ? null
+          : await composeConnectionIntroduction(context);
+      if ((!accept && introduction == null) ||
+          !mounted ||
+          !identical(owner, ref.read(sessionProvider).asData?.value)) {
+        return;
+      }
+      await ref
+          .read(authRepositoryProvider)
+          .accountData(
+            'users/$peer/connection${accept ? '/accept' : ''}',
+            method: accept ? 'POST' : 'PUT',
+            body: introduction?.isNotEmpty == true
+                ? {'introduction': introduction}
+                : null,
+          );
+      if (!mounted ||
+          !identical(owner, ref.read(sessionProvider).asData?.value)) {
+        return;
+      }
+      ref.invalidate(socialData('users/$peer/relationship'));
+      ref.read(networkRevision.notifier).changed();
+      await _load(reset: true);
+    } catch (error) {
+      if (mounted &&
+          identical(owner, ref.read(sessionProvider).asData?.value)) {
+        socialMessage(context, socialError(error));
+        await _load(reset: true);
+      }
+    } finally {
+      if (mounted) setState(() => _pendingActions.remove(peer));
+    }
+  }
+
+  Widget _personCard(Json row, String handle) {
+    final peer = recordId(row['user_id']);
+    final state = row['connection'];
+    final busy = peer != null && _pendingActions.contains(peer);
+    final shared = (row['shared_interests'] as List? ?? []).whereType<String>();
+    Future<void> view() async {
+      await openPublicProfile(context, handle);
+      if (mounted) await _load(reset: true);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: BrandCard(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: SocialImage(row['photo_path'] as String?, avatar: true),
+              title: Text(row['display_name'] as String? ?? handle),
+              subtitle: Text('@$handle'),
+              onTap: view,
+              trailing: const Icon(Icons.chevron_right),
+            ),
+            if (row['biography'] case final String bio
+                when bio.trim().isNotEmpty)
+              Text(bio, maxLines: 2, overflow: TextOverflow.ellipsis),
+            if (shared.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Shared interests: ${shared.join(', ')}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            if (peer != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: switch (state) {
+                  'connected' when canChat(ref.watch(sessionProvider).value) =>
+                    OpenChatButton(peer),
+                  'connected' => const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text('Connected'),
+                  ),
+                  'outgoing_pending' => const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text('Request sent'),
+                  ),
+                  'incoming_pending' => TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => _connectionAction(peer, accept: true),
+                    child: const Text('Accept request'),
+                  ),
+                  _ when row['can_request_connection'] == true => TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => _connectionAction(peer, accept: false),
+                    child: const Text('Connect'),
+                  ),
+                  _ => const SizedBox.shrink(),
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen(sessionProvider, (previous, next) {
+      if (identical(previous?.asData?.value, next.asData?.value)) return;
+      _debounce?.cancel();
+      _searchField.clear();
+      _search = '';
+      _shared = false;
+      unawaited(_load(reset: true));
+    });
     ref.listen(relationshipRevision, (_, _) => _load(reset: true));
     return Scaffold(
       backgroundColor: Brand.cream,
@@ -1079,7 +1246,7 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
               textInputAction: TextInputAction.search,
               autocorrect: false,
               decoration: InputDecoration(
-                hintText: 'Search by name or @username',
+                hintText: 'Search people',
                 prefixIcon: const Icon(Icons.search),
                 counterText: '',
                 suffixIcon: _searchField.text.isEmpty
@@ -1126,21 +1293,7 @@ class _PeoplePageState extends ConsumerState<PeoplePage> {
             const SizedBox(height: 12),
             for (final row in _rows)
               if (row['username'] case final String handle)
-                BrandCard(
-                  child: ListTile(
-                    leading: SocialImage(
-                      row['photo_path'] as String?,
-                      avatar: true,
-                    ),
-                    title: Text(row['display_name'] as String? ?? handle),
-                    subtitle: Text('@$handle'),
-                    onTap: () async {
-                      await openPublicProfile(context, handle);
-                      if (mounted) await _load(reset: true);
-                    },
-                    trailing: const Icon(Icons.chevron_right),
-                  ),
-                ),
+                _personCard(row, handle),
             if (_loading) const BrandSkeleton(),
             if (_error != null)
               BrandState(
@@ -1546,12 +1699,44 @@ class _NetworkListState extends ConsumerState<_NetworkList> {
     );
   }
 
+  Future<void> _reportIntroduction(int peer, int requestId) async {
+    final owner = ref.read(sessionProvider).value;
+    if (_busy || owner == null || owner.restricted) return;
+    setState(() => _busy = true);
+    try {
+      final reason = await reportReason(context);
+      if (reason == null ||
+          !mounted ||
+          !identical(owner, ref.read(sessionProvider).value)) {
+        return;
+      }
+      await ref
+          .read(authRepositoryProvider)
+          .accountData(
+            'users/$peer/connection/report',
+            method: 'POST',
+            body: {'request_id': requestId, 'reason': reason},
+          );
+      if (mounted && identical(owner, ref.read(sessionProvider).value)) {
+        socialMessage(context, 'Introduction reported.');
+      }
+    } catch (error) {
+      if (mounted && identical(owner, ref.read(sessionProvider).value)) {
+        socialMessage(context, socialError(error));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _personCard(Json row, int peer, bool pending) {
     final name = row['display_name'] as String?;
     final handle = row['username'] as String?;
     final title = name?.trim().isNotEmpty == true ? name! : 'Private profile';
     final connected = widget.path == 'me/connections';
     final incoming = row['direction'] == 'incoming';
+    final introduction = row['introduction'] as String?;
+    final requestId = recordId(row['request_id']);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: BrandCard(
@@ -1613,6 +1798,22 @@ class _NetworkListState extends ConsumerState<_NetworkList> {
                   ),
               ],
             ),
+            if (pending && introduction != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Introduction',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 4),
+              SelectableText(introduction),
+              if (incoming && requestId != null)
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _reportIntroduction(peer, requestId),
+                  child: const Text('Report introduction'),
+                ),
+            ],
             if (pending && incoming)
               Padding(
                 padding: const EdgeInsets.only(top: 10),

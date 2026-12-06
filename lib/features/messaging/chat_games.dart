@@ -38,7 +38,7 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
   final _answerText = TextEditingController();
   late final AppLifecycleListener _lifecycle;
   late final Timer _poll;
-  bool _busy = false;
+  bool _busy = false, _predicting = false;
   String? _error, _attemptKey, _attemptId, _formRound;
   int? _own, _prediction;
   String get _path => 'conversations/${widget.conversation}/games';
@@ -148,6 +148,7 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
       _formRound = formRound;
       _own = null;
       _prediction = null;
+      _predicting = false;
       if (_answerText.text.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _formRound == formRound) _answerText.clear();
@@ -257,6 +258,7 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
         .whereType<String>()
         .toList();
     final score = game['score'] as Json?;
+    final rounds = recordId(game['rounds']) ?? 0;
     final revealed = game['revealed'] == true;
     Widget action(
       String label,
@@ -304,16 +306,30 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
             Text(
               status == 'completed'
                   ? 'Game complete'
+                  : truth
+                  ? 'Round ${game['round']}'
                   : 'Round ${game['round']} of ${game['rounds']}',
             ),
-            const SizedBox(height: 10),
+            if (rounds > 0) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: ((recordId(game['round']) ?? 1) / rounds)
+                    .clamp(0, 1)
+                    .toDouble(),
+                borderRadius: BorderRadius.circular(12),
+                color: Brand.actionInk,
+                backgroundColor: Brand.lavender,
+                semanticsLabel: 'Round progress',
+              ),
+            ],
+            const SizedBox(height: 12),
             if (status == 'active' && truth) ...[
               Text(
                 game['your_turn'] == true
                     ? 'Your turn'
                     : 'Your connection’s turn',
               ),
-              if (game['prompt'] case final String prompt) Text(prompt),
+              if (game['prompt'] case final String prompt) _prompt(prompt),
               if (game['your_turn'] == true) ...[
                 if (game['choice'] != null)
                   TextField(
@@ -329,8 +345,16 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
                 Wrap(
                   children: [
                     if (game['choice'] == null) ...[
-                      action('Truth', 'truth'),
-                      action('Dare', 'dare'),
+                      FilledButton.tonalIcon(
+                        onPressed: _busy ? null : () => _action(game, 'truth'),
+                        icon: const Icon(Icons.favorite_border),
+                        label: const Text('Truth'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _busy ? null : () => _action(game, 'dare'),
+                        icon: const Icon(Icons.bolt_outlined),
+                        label: const Text('Dare'),
+                      ),
                     ] else
                       action(
                         'Send answer',
@@ -344,7 +368,7 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
               ],
             ],
             if (!truth) ...[
-              if (game['prompt'] case final String prompt) Text(prompt),
+              if (game['prompt'] case final String prompt) _prompt(prompt),
               if (revealed) ...[
                 Text('Your answer: ${result(game['you'], 'answer')}'),
                 Text('Your guess: ${result(game['you'], 'prediction')}'),
@@ -362,24 +386,46 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
                   'Your choices are saved. Waiting for your connection.',
                 )
               else if (status == 'active') ...[
-                const Text('Choose your answer'),
+                const SizedBox(height: 12),
+                Text(
+                  _predicting ? 'Guess their answer' : 'Choose your answer',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
                 _choices(
                   options,
-                  _own,
-                  (value) => setState(() => _own = value),
+                  _predicting ? _prediction : _own,
+                  (value) => setState(() {
+                    if (_predicting) {
+                      _prediction = value;
+                    } else {
+                      _own = value;
+                    }
+                  }),
                 ),
-                const Text('Guess their answer'),
-                _choices(
-                  options,
-                  _prediction,
-                  (value) => setState(() => _prediction = value),
-                ),
-                action(
-                  'Submit choices',
-                  'submit',
-                  enabled: _own != null && _prediction != null,
-                  data: {'answer': _own, 'prediction': _prediction},
-                ),
+                const SizedBox(height: 12),
+                if (_predicting) ...[
+                  FilledButton(
+                    onPressed: _busy || _prediction == null
+                        ? null
+                        : () => _action(game, 'submit', {
+                            'answer': _own,
+                            'prediction': _prediction,
+                          }),
+                    child: const Text('Submit choices'),
+                  ),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _predicting = false),
+                    child: const Text('Change your answer'),
+                  ),
+                ] else
+                  FilledButton(
+                    onPressed: _own == null
+                        ? null
+                        : () => setState(() => _predicting = true),
+                    child: const Text('Continue'),
+                  ),
               ],
               if (score != null)
                 Text(
@@ -402,18 +448,40 @@ class _ChatGamesState extends ConsumerState<_ChatGames> {
     );
   }
 
+  Widget _prompt(String prompt) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Brand.plum,
+      borderRadius: BorderRadius.circular(Brand.radius),
+    ),
+    child: Text(
+      prompt,
+      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+    ),
+  );
+
   Widget _choices(
     List<String> options,
     int? selected,
     ValueChanged<int> select,
-  ) => Wrap(
-    spacing: 8,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       for (var index = 0; index < options.length; index++)
-        ChoiceChip(
-          label: Text(options[index]),
-          selected: selected == index,
-          onSelected: _busy ? null : (_) => select(index),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Semantics(
+            selected: selected == index,
+            child: OutlinedButton(
+              onPressed: _busy ? null : () => select(index),
+              style: OutlinedButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                backgroundColor: selected == index ? Brand.blush : Colors.white,
+              ),
+              child: Text(options[index]),
+            ),
+          ),
         ),
     ],
   );

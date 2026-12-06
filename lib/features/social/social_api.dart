@@ -23,6 +23,10 @@ final networkRevision = NotifierProvider<RelationshipRevision, int>(
   RelationshipRevision.new,
 );
 
+final notificationRevision = NotifierProvider<RelationshipRevision, int>(
+  RelationshipRevision.new,
+);
+
 final datingRevision = NotifierProvider<RelationshipRevision, int>(
   RelationshipRevision.new,
 );
@@ -128,6 +132,37 @@ Future<bool> confirmAction(BuildContext context, String label) async =>
       ),
     ) ??
     false;
+
+Future<String?> composeConnectionIntroduction(BuildContext context) {
+  var introduction = '';
+  return showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Send a connection request'),
+      content: TextField(
+        decoration: const InputDecoration(
+          labelText: 'Introduction (optional)',
+          hintText: 'Say what made you want to connect',
+        ),
+        maxLength: 240,
+        minLines: 2,
+        maxLines: 4,
+        textCapitalization: TextCapitalization.sentences,
+        onChanged: (value) => introduction = value.trim(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, introduction),
+          child: const Text('Send request'),
+        ),
+      ],
+    ),
+  );
+}
 
 Future<String?> reportReason(BuildContext context) => showDialog<String>(
   context: context,

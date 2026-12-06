@@ -72,36 +72,89 @@ class SharedGistCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final source = gist;
-    final images = items(source?['images']);
-    return BrandCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            source == null ? 'Gist unavailable' : 'Shared gist',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          if (source != null) ...[
-            if (source['body'] case final String body when body.isNotEmpty)
-              Text(body, maxLines: 4, overflow: TextOverflow.ellipsis),
-            if (images.firstOrNull?['path'] case final String path)
-              SocialImage(path),
-            Wrap(
-              children: [
-                TextButton(
-                  onPressed: () => _openGist(context, source),
-                  child: const Text('Open gist'),
-                ),
-                if (onSave != null)
-                  TextButton(
-                    onPressed: onSave,
-                    child: const Text('Save for later'),
+    final image = items(source?['images']).firstOrNull?['path'];
+    final body = (source?['body'] as String?)?.trim();
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 240),
+      child: BrandCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Material(
+              color: Brand.cream,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: source == null ? null : () => _openGist(context, source),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            source == null
+                                ? Icons.lock_outline_rounded
+                                : Icons.forum_outlined,
+                            color: Brand.actionInk,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              source == null
+                                  ? 'Gist unavailable'
+                                  : 'Shared gist',
+                              style: theme.textTheme.titleSmall,
+                            ),
+                          ),
+                          if (source != null)
+                            const Icon(Icons.chevron_right_rounded, size: 20),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        source == null
+                            ? 'This gist is no longer available.'
+                            : (body?.isNotEmpty ?? false)
+                            ? body!
+                            : image is String
+                            ? 'Photo gist'
+                            : 'Open the gist to see the conversation.',
+                        style: theme.textTheme.bodyMedium,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (image is String) ...[
+                        const SizedBox(height: 10),
+                        SocialImage(image),
+                      ],
+                    ],
                   ),
-              ],
+                ),
+              ),
             ),
+            if (source != null)
+              Wrap(
+                spacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: () => _openGist(context, source),
+                    child: const Text('Open gist'),
+                  ),
+                  if (onSave != null)
+                    TextButton.icon(
+                      onPressed: onSave,
+                      icon: const Icon(Icons.bookmark_border_rounded, size: 17),
+                      label: const Text('Save for later'),
+                    ),
+                ],
+              ),
+            ?footer,
           ],
-          ?footer,
-        ],
+        ),
       ),
     );
   }

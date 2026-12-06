@@ -5,8 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/network.dart';
 import '../../design/brand.dart';
 import '../home/signed_in_home.dart' show DatingMatchManagement;
-import '../notifications/notification_inbox.dart' show NotificationInbox;
-import '../social/profiles.dart' show NetworkLists, ProfileEditSettings;
+import 'privacy_settings.dart';
+import 'private_goals.dart';
 import 'session.dart';
 
 class AccountStage extends ConsumerStatefulWidget {
@@ -154,8 +154,6 @@ class _AccountStageState extends ConsumerState<AccountStage> {
   }
 
   Widget _settings() {
-    final account = ref.watch(sessionProvider).value;
-    final capabilities = account?.capabilities;
     void open(Widget page) =>
         Navigator.of(context)
             .push<void>(MaterialPageRoute(builder: (_) => page));
@@ -172,16 +170,6 @@ class _AccountStageState extends ConsumerState<AccountStage> {
               padding: EdgeInsets.zero,
               child: Column(
                 children: [
-                  ListTile(
-                    leading: const Icon(Icons.manage_accounts_outlined),
-                    title: const Text('Profile and discoverability'),
-                    subtitle: const Text(
-                      'Edit your profile and who can find you',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => open(const ProfileEditSettings()),
-                  ),
-                  const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.shield_outlined),
                     title: const Text('Account status'),
@@ -206,48 +194,29 @@ class _AccountStageState extends ConsumerState<AccountStage> {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: _busy ? null : _showNotices,
                   ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.flag_outlined),
+                    title: const Text('Your goals'),
+                    subtitle: const Text('Edit your private choices'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => open(const PrivateGoalsPage()),
+                  ),
                 ],
               ),
             ),
             const SizedBox(height: 24),
-            if (capabilities?['in_app_notifications'] == true) ...[
-              Text(
-                'Notifications',
-                style: Theme.of(context).textTheme.titleMedium,
+            BrandCard(
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: const Text('Privacy and safety'),
+                subtitle: const Text('Visibility, requests, Dating and alerts'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => open(const PrivacySettings()),
               ),
-              const SizedBox(height: 8),
-              BrandCard(
-                padding: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.notifications_active_outlined),
-                  title: const Text('Notification settings'),
-                  subtitle: const Text(
-                    'Manage alerts and notification preferences',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => open(NotificationInbox(account!)),
-                ),
-              ),
-              const SizedBox(height: 24),
-            ],
-            if (capabilities?['adult_social'] == true) ...[
-              Text(
-                'Privacy and safety',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              BrandCard(
-                padding: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.block_outlined),
-                  title: const Text('Blocked accounts'),
-                  subtitle: const Text('Review and manage people you blocked'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => open(const NetworkLists(initialTab: 4)),
-                ),
-              ),
-              const SizedBox(height: 24),
-            ],
+            ),
+            const SizedBox(height: 24),
             Text('Session', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             BrandCard(

@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/brand.dart';
+import '../auth/private_goals.dart';
 import '../auth/session.dart';
 import '../messaging/chat_gists.dart';
+import '../messaging/chat_realtime.dart';
+import '../notifications/android_push.dart' show androidPushNotices;
 import 'gist_composer.dart';
 import 'profiles.dart';
 import 'social_api.dart';
@@ -35,11 +40,14 @@ class SocialFeed extends ConsumerStatefulWidget {
     this.path = 'feed',
     this.title = 'Home',
     this.onDiscover,
+    this.onDating,
     this.notifications,
+    this.liveActive = true,
   });
   final String path, title;
-  final VoidCallback? onDiscover;
+  final VoidCallback? onDiscover, onDating;
   final Widget? notifications;
+  final bool liveActive;
 
   @override
   ConsumerState<SocialFeed> createState() => _SocialFeedState();
@@ -54,10 +62,100 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
   bool _pagingStarted = false;
   bool get _home => widget.path == 'feed';
 
+  final _livePosts = <int, Json>{};
+  final _incoming = <int, Json>{};
+  Timer? _livePoll, _liveDebounce;
+  AppLifecycleListener? _liveLifecycle;
+  CancelToken? _liveRequest;
+  bool _liveQueued = false;
+
+  void _scheduleLiveUpdate() {
+    _liveDebounce?.cancel();
+    _liveDebounce = Timer(const Duration(milliseconds: 250), _readLatest);
+  }
+
+  Future<void> _readLatest() async {
+    if (!mounted ||
+        !_home ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        !widget.liveActive) {
+      return;
+    }
+    if (_liveRequest != null) {
+      _liveQueued = true;
+      return;
+    }
+    final owner = ref.read(sessionProvider).asData?.value;
+    final original = ref
+        .read(homeDataProvider((widget.path, null)))
+        .asData
+        ?.value;
+    if (owner == null || owner.restricted || original == null) return;
+    final cancel = CancelToken();
+    _liveRequest = cancel;
+    try {
+      final latest = await ref
+          .read(authRepositoryProvider)
+          .accountData(widget.path, cancel: cancel);
+      if (!mounted ||
+          cancel.isCancelled ||
+          !identical(owner, ref.read(sessionProvider).asData?.value)) {
+        return;
+      }
+      final known = [
+        ...items(original['items']).map((post) => recordId(post['id']) ?? 0),
+        ..._livePosts.keys,
+        ..._incoming.keys,
+      ];
+      final newest = known.fold(0, (a, b) => a > b ? a : b);
+      final additions = <int, Json>{
+        for (final post in items(latest['items']))
+          if (recordId(post['id']) case final int id when id > newest) id: post,
+      };
+      if (additions.isEmpty) return;
+      if (newest > 0 &&
+          latest['next_cursor'] != null &&
+          additions.length == items(latest['items']).length) {
+        await _refresh();
+        return;
+      }
+      setState(() {
+        final atTop = !_scroll.hasClients || _scroll.offset < 48;
+        (atTop ? _livePosts : _incoming).addAll(additions);
+      });
+    } catch (_) {
+      // Keep the current feed visible. An incoming event or the next check retries.
+    } finally {
+      if (identical(_liveRequest, cancel)) {
+        _liveRequest = null;
+        if (_liveQueued) {
+          _liveQueued = false;
+          _scheduleLiveUpdate();
+        }
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_nearEnd);
+    if (_home) {
+      _liveLifecycle = AppLifecycleListener(onResume: _scheduleLiveUpdate);
+      _livePoll = Timer.periodic(
+        const Duration(seconds: 12),
+        (_) => _scheduleLiveUpdate(),
+      );
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SocialFeed oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_home && widget.liveActive && !oldWidget.liveActive) {
+      _scheduleLiveUpdate();
+    }
   }
 
   void _nearEnd() {
@@ -118,6 +216,10 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
   @override
   void dispose() {
     _cancel?.cancel();
+    _livePoll?.cancel();
+    _liveDebounce?.cancel();
+    _liveLifecycle?.dispose();
+    _liveRequest?.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -132,12 +234,23 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
         _cancel?.cancel();
         _cancel = null;
         _more.clear();
+        _liveRequest?.cancel();
+        _livePosts.clear();
+        _incoming.clear();
         _changes.clear();
         _pagingStarted = false;
         _next = null;
         _error = null;
       }
     });
+    if (_home) {
+      ref.listen(chatChanges, (_, next) {
+        if (next.asData?.value.notificationOnly == true) _scheduleLiveUpdate();
+      });
+      ref.listen(androidPushNotices, (_, next) {
+        if (next.asData?.value.foreground == true) _scheduleLiveUpdate();
+      });
+    }
     final state = ref.watch(provider);
     final page = state.isLoading || state.hasError ? null : state.value;
     final limitPage = _home
@@ -145,20 +258,26 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
         : ref.watch(homeDataProvider(('feed', null))).value;
     final limits = limitPage?['limits'] as Json?;
     final rows = <int, Json>{};
-    for (final post in [...items(page?['items']), if (page != null) ..._more]) {
+    final live = _livePosts.keys.toList()..sort((a, b) => b.compareTo(a));
+    for (final post in [
+      for (final id in live) _livePosts[id]!,
+      ...items(page?['items']),
+      if (page != null) ..._more,
+    ]) {
       final id = recordId(post['id']);
       if (id != null && (!_changes.containsKey(id) || _changes[id] != null)) {
         rows[id] = _changes[id] ?? post;
       }
     }
     final profile = _home ? ref.watch(socialData('me/profile')).value : null;
-    final displayName = (profile?['display_name'] as String?)?.trim();
     final posts = rows.values.toList();
-    Future<void> compose() async {
-      final posted = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => GistComposer(limits ?? const {}),
+    Future<void> compose({bool photo = false}) async {
+      final posted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) =>
+              GistComposer(limits ?? const {}, startWithPhoto: photo),
+        ),
       );
       if (posted == true && mounted) {
         socialMessage(this.context, 'Gist published.');
@@ -184,176 +303,163 @@ class _SocialFeedState extends ConsumerState<SocialFeed> {
             ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView.builder(
-          key: PageStorageKey(widget.path),
-          controller: _scroll,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
-          itemCount: posts.length + 2,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              if (!_home) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (displayName != null && displayName.isNotEmpty)
-                      Text(
-                        'Hi, ${displayName.split(' ').first} 👋',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    Text(
-                      'What’s the gist today?',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 10),
-                    const PendingConnectionRequests(),
-                    const SizedBox(height: 8),
-                    BrandCard(
+      body: Column(
+        children: [
+          if (_incoming.isNotEmpty)
+            TextButton.icon(
+              onPressed: () {
+                setState(() {
+                  _livePosts.addAll(_incoming);
+                  _incoming.clear();
+                });
+                if (_scroll.hasClients) _scroll.jumpTo(0);
+              },
+              icon: const Icon(Icons.arrow_upward_rounded),
+              label: Text(
+                _incoming.length == 1
+                    ? '1 new gist'
+                    : '${_incoming.length} new gists',
+              ),
+            ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView.builder(
+                key: PageStorageKey(widget.path),
+                controller: _scroll,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                itemCount: posts.length + 2,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    if (!_home) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: compose,
+                          Text(
+                            "What's the gist?",
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 8),
+                          const PendingConnectionRequests(),
+                          BrandCard(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
                             child: Row(
                               children: [
                                 SocialImage(
                                   (profile?['photo'] as Json?)?['path']
                                       as String?,
                                   avatar: true,
+                                  avatarSize: 32,
                                 ),
-                                const SizedBox(width: 12),
-                                const Expanded(
-                                  child: Text(
-                                    'What’s on your mind?',
-                                    style: TextStyle(color: Brand.muted),
+                                Expanded(
+                                  child: TextButton(
+                                    style: TextButton.styleFrom(
+                                      alignment: Alignment.centerLeft,
+                                    ),
+                                    onPressed: compose,
+                                    child: const Text('Share a gist'),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Photo',
+                                  onPressed: () => compose(photo: true),
+                                  icon: const Icon(
+                                    Icons.image_outlined,
+                                    color: Brand.actionInk,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const Divider(height: 22, color: Brand.border),
-                          OverflowBar(
-                            alignment: MainAxisAlignment.spaceBetween,
-                            overflowAlignment: OverflowBarAlignment.end,
-                            spacing: 8,
-                            children: [
-                              TextButton.icon(
-                                onPressed: compose,
-                                icon: const Icon(Icons.image_outlined),
-                                label: const Text('Photo'),
+                          if (profile?.containsKey('onboarding_goals') ==
+                                  true &&
+                              profile?['onboarding_goals'] == null)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () => Navigator.of(context)
+                                    .push<void>(
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const PrivateGoalsPage(),
+                                      ),
+                                    ),
+                                icon: const Icon(Icons.flag_outlined, size: 18),
+                                label: const Text('Choose your goals'),
                               ),
-                              FilledButton(
-                                onPressed: compose,
-                                child: const Text('Share a gist'),
+                            ),
+                          if (widget.onDating != null) ...[
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: widget.onDating,
+                                icon: const Icon(
+                                  Icons.favorite_border_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Dating Mode'),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ],
                       ),
-                    ),
-                    if (widget.onDiscover != null) ...[
-                      const SizedBox(height: 12),
-                      Material(
-                        color: const Color(0xffffede8),
-                        borderRadius: BorderRadius.circular(20),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: widget.onDiscover,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              children: [
-                                const Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'Explore people',
-                                        style: TextStyle(
-                                          color: Brand.actionInk,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                const Icon(
-                                  Icons.arrow_forward_rounded,
-                                  color: Brand.actionInk,
-                                  size: 20,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                    );
+                  }
+                  if (index <= posts.length) {
+                    final post = posts[index - 1];
+                    final id = recordId(post['id'])!;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: GistCard(
+                        post,
+                        key: ValueKey(id),
+                        limits: limits ?? const {},
+                        onChange: (next) => setState(() => _changes[id] = next),
                       ),
-                    ],
-                    const SizedBox(height: 16),
-                    Text(
-                      'Latest gists',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ],
-                ),
-              );
-            }
-            if (index <= posts.length) {
-              final post = posts[index - 1];
-              final id = recordId(post['id'])!;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: GistCard(
-                  post,
-                  key: ValueKey(id),
-                  limits: limits ?? const {},
-                  onChange: (next) => setState(() => _changes[id] = next),
-                ),
-              );
-            }
-            if (state.isLoading && posts.isEmpty) return const BrandSkeleton();
-            if (state.hasError) {
-              return BrandState(
-                'Couldn’t load gists',
-                socialError(state.error!),
-                action: BrandButton('Retry', onPressed: _refresh),
-              );
-            }
-            if (posts.isEmpty) {
-              return const BrandState(
-                'No gists yet',
-                'Start the conversation with a gist.',
-                icon: Icons.forum_outlined,
-              );
-            }
-            if (_cancel != null) return const BrandSkeleton();
-            if (_error != null) {
-              return BrandState(
-                'Couldn’t load more',
-                _error!,
-                action: BrandButton('Retry', onPressed: _loadMore),
-              );
-            }
-            if ((_pagingStarted ? _next : page?['next_cursor']) != null) {
-              return BrandButton(
-                'Load more',
-                secondary: true,
-                onPressed: _loadMore,
-              );
-            }
-            return const SizedBox.shrink();
-          },
-        ),
+                    );
+                  }
+                  if (state.isLoading && posts.isEmpty) {
+                    return const BrandSkeleton();
+                  }
+                  if (state.hasError) {
+                    return BrandState(
+                      'Couldn’t load gists',
+                      socialError(state.error!),
+                      action: BrandButton('Retry', onPressed: _refresh),
+                    );
+                  }
+                  if (posts.isEmpty) {
+                    return const BrandState(
+                      'No gists yet',
+                      'Start the conversation with a gist.',
+                      icon: Icons.forum_outlined,
+                    );
+                  }
+                  if (_cancel != null) return const BrandSkeleton();
+                  if (_error != null) {
+                    return BrandState(
+                      'Couldn’t load more',
+                      _error!,
+                      action: BrandButton('Retry', onPressed: _loadMore),
+                    );
+                  }
+                  if ((_pagingStarted ? _next : page?['next_cursor']) != null) {
+                    return BrandButton(
+                      'Load more',
+                      secondary: true,
+                      onPressed: _loadMore,
+                    );
+                  }
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -419,10 +525,11 @@ class _GistCardState extends ConsumerState<GistCard> {
     try {
       switch (action) {
         case 'edit':
-          final saved = await showDialog<bool>(
-            context: context,
-            barrierDismissible: false,
-            builder: (_) => GistComposer(widget.limits, post: _post),
+          final saved = await Navigator.of(context).push<bool>(
+            MaterialPageRoute(
+              fullscreenDialog: true,
+              builder: (_) => GistComposer(widget.limits, post: _post),
+            ),
           );
           if (saved != true || !mounted) return;
           final updated = await _repo.accountData('posts/$_id');
@@ -483,6 +590,12 @@ class _GistCardState extends ConsumerState<GistCard> {
         : elapsed != null && !elapsed.isNegative && elapsed.inDays < 1
         ? '${elapsed.inHours}h ago'
         : '${locale.formatShortDate(parsedTimestamp)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(parsedTimestamp))}';
+    final (visibilityLabel, visibilityIcon) = switch (_post['visibility']) {
+      'private' => ('Only me', Icons.lock_outline),
+      'connections' => ('Connections', Icons.people_outline),
+      'public' => ('Public', Icons.public),
+      _ => ('', Icons.public),
+    };
     final liked = _post['liked'] == true;
     return BrandCard(
       child: Column(
@@ -499,14 +612,26 @@ class _GistCardState extends ConsumerState<GistCard> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            subtitle: Text(
-              [
-                if (username != null) '@$username',
-                if (date.isNotEmpty) date,
-              ].join(' · '),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+            subtitle: Wrap(
+              spacing: 5,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (username != null)
+                  Text(
+                    '@$username',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                if (date.isNotEmpty)
+                  Text(date, style: Theme.of(context).textTheme.bodySmall),
+                if (visibilityLabel.isNotEmpty)
+                  Semantics(
+                    label: visibilityLabel,
+                    child: Tooltip(
+                      message: visibilityLabel,
+                      child: Icon(visibilityIcon, size: 14, color: Brand.muted),
+                    ),
+                  ),
+              ],
             ),
             onTap: username == null || owner
                 ? null
@@ -530,15 +655,6 @@ class _GistCardState extends ConsumerState<GistCard> {
                     ],
             ),
           ),
-          if (_post['visibility'] case final String visibility)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: BrandChip(switch (visibility) {
-                'private' => 'Only me',
-                'connections' => 'Connections',
-                _ => 'Public',
-              }),
-            ),
           if (_post['body'] case final String body)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -554,14 +670,17 @@ class _GistCardState extends ConsumerState<GistCard> {
             children: [
               TextButton.icon(
                 onPressed: _busy ? null : _like,
-                icon: Icon(liked ? Icons.favorite : Icons.favorite_border),
+                icon: Icon(
+                  liked ? Icons.favorite : Icons.favorite_border,
+                  size: 18,
+                ),
                 label: Text(
                   '${_post['like_count'] ?? 0} ${_post['like_count'] == 1 ? 'like' : 'likes'}',
                 ),
               ),
               TextButton.icon(
                 onPressed: widget.details ? null : _details,
-                icon: const Icon(Icons.chat_bubble_outline),
+                icon: const Icon(Icons.chat_bubble_outline, size: 18),
                 label: Text(
                   '${_post['comment_count'] ?? 0} ${_post['comment_count'] == 1 ? 'reply' : 'replies'}',
                 ),
@@ -572,7 +691,8 @@ class _GistCardState extends ConsumerState<GistCard> {
                           .value
                           ?.capabilities['private_chat'] ==
                       true)
-                TextButton.icon(
+                IconButton(
+                  tooltip: 'Share to chat',
                   onPressed: () {
                     final owner = ref.read(sessionProvider).value;
                     if (owner != null) {
@@ -580,7 +700,6 @@ class _GistCardState extends ConsumerState<GistCard> {
                     }
                   },
                   icon: const Icon(Icons.send_outlined),
-                  label: const Text('Share to chat'),
                 ),
             ],
           ),

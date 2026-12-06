@@ -8,12 +8,14 @@ abstract final class Brand {
   static const blush = Color(0xffffe2e3);
   static const lavender = Color(0xffe8dfff);
   static const teal = Color(0xff35b6a4);
-  static const muted = Color(0xff756a77);
+  static const muted = Color(0xff67596b);
   static const purple = Color(0xff6b2b72);
   static const border = Color(0xfff5e7e5);
   static const gap = 12.0;
   static const inset = 16.0;
-  static const radius = 20.0;
+  static const radius = 16.0;
+  static const controlRadius = 14.0;
+  static const controlBorder = Color(0xffae97a4);
   static const logo = 'assets/images/logo.png';
   static const icon = 'assets/images/app-icon.png';
   static const couple = 'assets/images/couple.jpg';
@@ -23,7 +25,7 @@ abstract final class Brand {
     colors: [Color(0xffff7657), Color(0xfffa4c57)],
   );
   static const shadow = [
-    BoxShadow(color: Color(0x103f1d31), blurRadius: 12, offset: Offset(0, 4)),
+    BoxShadow(color: Color(0x0c32133d), blurRadius: 8, offset: Offset(0, 2)),
   ];
 
   static ThemeData get theme => ThemeData(
@@ -37,19 +39,20 @@ abstract final class Brand {
     ),
     textTheme: const TextTheme(
       headlineMedium: TextStyle(
-        fontSize: 30,
+        fontSize: 28,
         letterSpacing: -.7,
         height: 1.15,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w600,
       ),
       headlineSmall: TextStyle(
         fontSize: 24,
         letterSpacing: -.45,
         height: 1.15,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w600,
       ),
-      titleLarge: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-      titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      titleLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+      titleMedium: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+      titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
       bodySmall: TextStyle(fontSize: 12, height: 1.35, color: muted),
       bodyLarge: TextStyle(fontSize: 16, height: 1.4),
       bodyMedium: TextStyle(fontSize: 14, height: 1.4),
@@ -59,17 +62,30 @@ abstract final class Brand {
         backgroundColor: actionInk,
         foregroundColor: Colors.white,
         minimumSize: const Size(0, 48),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(controlRadius),
+        ),
+        textStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: plum,
         minimumSize: const Size(0, 48),
-        side: const BorderSide(color: blush),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        side: const BorderSide(color: controlBorder),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(controlRadius),
+        ),
       ),
+    ),
+    chipTheme: const ChipThemeData(
+      backgroundColor: Colors.white,
+      selectedColor: lavender,
+      labelStyle: TextStyle(color: plum, fontWeight: FontWeight.w600),
+      secondaryLabelStyle: TextStyle(color: plum),
+      checkmarkColor: purple,
+      side: BorderSide(color: controlBorder),
+      shape: StadiumBorder(),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: Colors.white,
@@ -83,23 +99,36 @@ abstract final class Brand {
       foregroundColor: plum,
       centerTitle: true,
       scrolledUnderElevation: 0,
-      toolbarHeight: 52,
+      toolbarHeight: 56,
+      titleTextStyle: TextStyle(
+        color: plum,
+        fontSize: 24,
+        fontWeight: FontWeight.w600,
+      ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: Colors.white,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: blush),
+        borderRadius: BorderRadius.circular(controlRadius),
+        borderSide: const BorderSide(color: controlBorder),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(controlRadius),
+        borderSide: const BorderSide(color: actionInk),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(controlRadius),
+        borderSide: const BorderSide(color: actionInk, width: 2),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(controlRadius),
         borderSide: const BorderSide(color: actionInk, width: 1.5),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: blush),
+        borderRadius: BorderRadius.circular(controlRadius),
+        borderSide: const BorderSide(color: controlBorder),
       ),
     ),
   );
@@ -127,30 +156,11 @@ class BrandButton extends StatelessWidget {
         Flexible(child: Text(label, textAlign: TextAlign.center)),
       ],
     );
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(16),
-    );
     return SizedBox(
       width: double.infinity,
       child: secondary
-          ? OutlinedButton(
-              onPressed: onPressed,
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                foregroundColor: Brand.plum,
-                shape: shape,
-                side: const BorderSide(color: Brand.blush),
-              ),
-              child: child,
-            )
-          : FilledButton(
-              onPressed: onPressed,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                shape: shape,
-              ),
-              child: child,
-            ),
+          ? OutlinedButton(onPressed: onPressed, child: child)
+          : FilledButton(onPressed: onPressed, child: child),
     );
   }
 }
@@ -159,7 +169,7 @@ class BrandCard extends StatelessWidget {
   const BrandCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(14),
+    this.padding = const EdgeInsets.all(12),
   });
   final Widget child;
   final EdgeInsets padding;
@@ -207,7 +217,11 @@ class BrandChip extends StatelessWidget {
           ],
           Text(
             label,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              color: Brand.plum,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
       ),
@@ -224,7 +238,7 @@ class BrandAvatar extends StatelessWidget {
     radius: radius,
     backgroundColor: Brand.blush,
     foregroundColor: Brand.plum,
-    child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w800)),
+    child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w600)),
   );
 }
 

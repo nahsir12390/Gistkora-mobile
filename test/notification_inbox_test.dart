@@ -20,6 +20,7 @@ class _NoticesRepository extends AuthRepository {
   int count = 1;
   int incoming = 0;
   bool empty = false;
+  bool grouped = false;
   Completer<Map<String, dynamic>>? pendingTap;
   final row = <String, dynamic>{
     'id': 6,
@@ -63,6 +64,32 @@ class _NoticesRepository extends AuthRepository {
       };
     }
     if (path == 'me/notifications') {
+      if (grouped) {
+        return {
+          'items': [
+            if (query?['filter'] == 'all')
+              {
+                'id': 8,
+                'category': 'private_message',
+                'activity_kind': 'private_message',
+                'path': '/api/v1/conversations/4/messages',
+                'actor_name': 'Ada',
+                'activity_count': 4,
+                'unread_count': 3,
+              },
+            if (query?['filter'] == 'games')
+              {
+                'id': 9,
+                'category': 'private_message',
+                'activity_kind': 'game_invitation',
+                'path': '/api/v1/conversations/4/messages',
+                'actor_name': 'Ben',
+                'activity_count': 1,
+                'unread_count': 1,
+              },
+          ],
+        };
+      }
       return {
         'items': [if (!empty) row],
       };
@@ -135,6 +162,11 @@ void main() {
       pushes.add((id: 6, foreground: true));
       await tester.pumpAndSettle();
       expect(repo.requests, isNot(contains('PUT me/notifications/6/read')));
+      expect(
+        tester.getTopLeft(find.text('You have a new notification.')).dy,
+        lessThan(100),
+      );
+      expect(find.byType(SnackBar), findsNothing);
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
       expect(repo.requests, contains('PUT me/notifications/6/read'));
@@ -268,6 +300,25 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byTooltip('Notifications'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Activity shows grouped unread counts and switches server filters',
+    (tester) async {
+      final repo = _NoticesRepository()..grouped = true;
+      await _showBell(tester, repo, enabled: true);
+      await tester.tap(find.byTooltip('Notifications, 1 unread'));
+      await tester.pumpAndSettle();
+      expect(find.text('Activity'), findsOneWidget);
+      expect(find.text('Ada'), findsOneWidget);
+      expect(find.text('Sent you 3 new messages'), findsOneWidget);
+      await tester.tap(find.text('Games'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ada'), findsNothing);
+      expect(find.text('Ben'), findsOneWidget);
+      expect(find.text('Invited you to play'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

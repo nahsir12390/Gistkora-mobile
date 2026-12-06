@@ -7,13 +7,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../design/brand.dart';
 import '../auth/session.dart';
 import 'social_api.dart';
 
 class GistComposer extends ConsumerStatefulWidget {
-  const GistComposer(this.limits, {super.key, this.post});
+  const GistComposer(
+    this.limits, {
+    super.key,
+    this.post,
+    this.startWithPhoto = false,
+  });
   final Json limits;
   final Json? post;
+  final bool startWithPhoto;
 
   @override
   ConsumerState<GistComposer> createState() => _GistComposerState();
@@ -33,6 +40,32 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   String? _draftToken;
   String? _submissionId;
   String? _submissionContent;
+  Json? _identity;
+  String? _savedDraft;
+  bool _closing = false;
+  AccountSession? _owner;
+  bool get _current =>
+      identical(_owner, ref.read(sessionProvider).asData?.value);
+
+  static const _audiences = {
+    'private': ('Only me', 'Only you can see this gist.', Icons.lock_outline),
+    'connections': (
+      'My connections',
+      'Your accepted connections can see this gist.',
+      Icons.people_outline,
+    ),
+    'public': (
+      'Everyone',
+      'Eligible GistKora users can see this gist.',
+      Icons.public,
+    ),
+  };
+  String get _draft => jsonEncode({'body': _text, 'visibility': _visibility});
+  bool get _edited =>
+      _text != (widget.post?['body'] as String? ?? '') ||
+      _visibility != (widget.post?['visibility'] as String? ?? 'private') ||
+      _images.isNotEmpty ||
+      _removed.isNotEmpty;
 
   String _newSubmissionId() {
     final random = Random.secure();
@@ -48,6 +81,8 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   @override
   void initState() {
     super.initState();
+    _owner = ref.read(sessionProvider).asData?.value;
+    if (widget.post != null) _identity = widget.post?['author'] as Json?;
     if (widget.post == null) {
       _restoring = true;
       Future.microtask(_restoreDraft);
@@ -72,6 +107,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
           !mounted) {
         return;
       }
+      _identity = current;
       _draftToken = token;
       _draftKey = key;
       if (raw != null) {
@@ -81,11 +117,18 @@ class _GistComposerState extends ConsumerState<GistComposer> {
         if (['private', 'connections', 'public'].contains(visibility)) {
           _visibility = visibility as String;
         }
+        _savedDraft = _draft;
       }
     } catch (_) {
       if (mounted) _error = 'Could not restore your saved draft.';
     } finally {
-      if (mounted) setState(() => _restoring = false);
+      if (mounted) {
+        setState(() => _restoring = false);
+        if (widget.startWithPhoto &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          await _pick(ImageSource.gallery);
+        }
+      }
     }
   }
 
@@ -95,50 +138,87 @@ class _GistComposerState extends ConsumerState<GistComposer> {
     _draftTimer = Timer(const Duration(milliseconds: 350), _persistDraft);
   }
 
-  void _persistDraft() {
-    if (!mounted || _draftKey == null || _draftToken == null) return;
-    final repo = ref.read(authRepositoryProvider);
-    final key = _draftKey!;
+  Future<void> _persistDraft() {
+    final key = _draftKey;
     final token = _draftToken;
-    final payload = jsonEncode({'body': _text, 'visibility': _visibility});
+    if (!mounted || key == null || token == null) return Future.value();
+    final repo = ref.read(authRepositoryProvider);
+    final payload = _draft;
     _draftWrites = _draftWrites
         .then((_) async {
-          if (await repo.storage.read(key: AuthRepository.key) == token) {
-            await repo.storage.write(key: key, value: payload);
+          if (await repo.storage.read(key: AuthRepository.key) != token) return;
+          await repo.storage.write(key: key, value: payload);
+          if (mounted && payload == _draft) {
+            setState(() => _savedDraft = payload);
           }
         })
-        .catchError((Object error) {
+        .catchError((Object _) {
           if (mounted) {
             setState(
               () => _error = 'Could not automatically save your text draft.',
             );
           }
         });
+    return _draftWrites;
   }
 
-  Future<void> _keepDraft() async {
-    if (_busy || _draftKey == null) return;
-    setState(() => _busy = true);
+  Future<void> _close() async {
+    if (_busy || _picking || _closing) return;
+    _closing = true;
     try {
-      final repo = ref.read(authRepositoryProvider);
-      _draftTimer?.cancel();
-      await _draftWrites;
-      final profile = await repo.accountData('me/profile');
-      if (_draftKey != 'gist_draft_v1_${recordId(profile['user_id'])}') {
-        throw StateError('Account changed');
+      if (_edited && (widget.post != null || _images.isNotEmpty)) {
+        final leave = await confirmAction(
+          context,
+          widget.post != null
+              ? 'Close without saving your edits?'
+              : 'Close this gist? Unpublished photos will be removed.',
+        );
+        if (!leave || !mounted) return;
       }
-      await repo.storage.write(
-        key: _draftKey!,
-        value: jsonEncode({'body': _text, 'visibility': _visibility}),
-      );
+      if (widget.post == null && _edited && _draft != _savedDraft) {
+        _draftTimer?.cancel();
+        await _persistDraft();
+        if (!mounted) return;
+        if (_draft != _savedDraft &&
+            _text.trim().isNotEmpty &&
+            !await confirmAction(
+              context,
+              'The text draft could not be saved. Close anyway?',
+            )) {
+          return;
+        }
+      }
       if (mounted) Navigator.pop(context);
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = 'Could not save your draft. Try again.';
-        });
-      }
+    } finally {
+      _closing = false;
+    }
+  }
+
+  Future<void> _chooseAudience() async {
+    final value = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(title: Text('Who can see this gist?')),
+          for (final item in _audiences.entries)
+            ListTile(
+              leading: Icon(item.value.$3),
+              title: Text(item.value.$1),
+              subtitle: Text(item.value.$2),
+              trailing: item.key == _visibility
+                  ? const Icon(Icons.check)
+                  : null,
+              onTap: () => Navigator.pop(context, item.key),
+            ),
+        ],
+      ),
+    );
+    if (mounted && value != null && value != _visibility) {
+      setState(() => _visibility = value);
+      _queueDraft();
     }
   }
 
@@ -187,7 +267,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   }
 
   Future<void> _save() async {
-    if (_busy || _picking || !_valid) return;
+    if (_busy || _picking || _closing || !_valid || !_current) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -197,6 +277,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
       final repo = ref.read(authRepositoryProvider);
       _draftTimer?.cancel();
       await _draftWrites;
+      if (!mounted || !_current) return;
       final id = recordId(widget.post?['id']);
       final content = jsonEncode([
         _text.trim(),
@@ -236,6 +317,7 @@ class _GistComposerState extends ConsumerState<GistComposer> {
         for (final (index, image) in _images.indexed) {
           form.files.add(MapEntry('images[$index]', await imagePart(image)));
         }
+        if (!mounted || !_current) return;
         await repo.accountData(
           id == null ? 'posts' : 'posts/$id',
           method: 'POST',
@@ -273,174 +355,221 @@ class _GistComposerState extends ConsumerState<GistComposer> {
   }
 
   @override
-  Widget build(BuildContext context) => _restoring
-      ? const AlertDialog(content: LinearProgressIndicator())
-      : PopScope(
-          canPop: !_busy,
-          child: AlertDialog(
-            title: Text(widget.post == null ? 'Share a gist' : 'Edit gist'),
-            content: SizedBox(
-              width: 420,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextFormField(
-                      initialValue: _text,
-                      enabled: !_busy,
-                      minLines: 2,
-                      maxLines: 5,
-                      maxLength: _bodyLimit,
-                      decoration: const InputDecoration(labelText: 'Your gist'),
-                      onChanged: (value) {
-                        setState(() => _text = value);
-                        _queueDraft();
-                      },
-                    ),
-                    DropdownButtonFormField<String>(
-                      initialValue: _visibility,
-                      decoration: const InputDecoration(
-                        labelText: 'Who can see this',
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'private',
-                          child: Text('Only me'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'connections',
-                          child: Text('My connections'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'public',
-                          child: Text('Everyone'),
-                        ),
-                      ],
-                      onChanged: _busy
-                          ? null
-                          : (value) {
-                              if (value != null) {
-                                setState(() => _visibility = value);
-                                _queueDraft();
-                              }
-                            },
-                    ),
-                    for (final image in items(widget.post?['images']))
-                      if (recordId(image['id']) case final int id)
-                        ListTile(
-                          leading: SizedBox(
-                            width: 54,
-                            child: SocialImage(image['path'] as String?),
-                          ),
-                          title: Text(
-                            _removed.contains(id)
-                                ? 'Marked for removal'
-                                : 'Published photo',
-                          ),
-                          trailing: IconButton(
-                            tooltip: _removed.contains(id)
-                                ? 'Keep photo'
-                                : 'Remove published photo',
-                            onPressed: _busy
-                                ? null
-                                : () => setState(() {
-                                    if (!_removed.remove(id)) {
-                                      _removed.add(id);
-                                    } else if (_totalImages > _imageLimit) {
-                                      _removed.add(id);
-                                      _error = 'Remove a new photo before restoring this one.';
-                                    }
-                                  }),
-                            icon: Icon(
-                              _removed.contains(id) ? Icons.undo : Icons.close,
-                            ),
-                          ),
-                        ),
-                    for (final image in _images)
-                      ListTile(
-                        leading: FutureBuilder(
-                          future: image.readAsBytes(),
-                          builder: (_, snapshot) => snapshot.hasData
-                              ? Image.memory(
-                                  snapshot.data!,
-                                  width: 54,
-                                  height: 54,
-                                  fit: BoxFit.cover,
-                                  cacheWidth: 160,
-                                )
-                              : const Icon(Icons.image_outlined),
-                        ),
-                        title: Text(
-                          image.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: IconButton(
-                          tooltip: 'Remove image',
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() => _images.remove(image)),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ),
-                    Wrap(
-                      children: [
-                        TextButton.icon(
-                          onPressed:
-                              _picking || _busy || _totalImages >= _imageLimit
-                              ? null
-                              : () => _pick(ImageSource.gallery),
-                          icon: const Icon(Icons.photo_library_outlined),
-                          label: const Text('Gallery'),
-                        ),
-                        TextButton.icon(
-                          onPressed:
-                              _picking || _busy || _totalImages >= _imageLimit
-                              ? null
-                              : () => _pick(ImageSource.camera),
-                          icon: const Icon(Icons.photo_camera_outlined),
-                          label: const Text('Camera'),
-                        ),
-                      ],
-                    ),
-                    if (_busy)
-                      LinearProgressIndicator(
-                        value: _progress,
-                        semanticsLabel: 'Publishing',
-                      ),
-                    if (_error != null) Text(_error!),
-                  ],
-                ),
+  Widget build(BuildContext context) {
+    ref.watch(sessionProvider);
+    if (!_current) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Gist composer')),
+        body: const BrandState(
+          'Composer unavailable',
+          'Open a new gist from your current account.',
+        ),
+      );
+    }
+    final audience = _audiences[_visibility] ?? _audiences['private']!;
+    final editing = widget.post != null;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) unawaited(_close());
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(editing ? 'Edit gist' : 'New gist'),
+          leading: IconButton(
+            tooltip: 'Close',
+            icon: const Icon(Icons.close_rounded),
+            onPressed: _busy || _picking ? null : _close,
+          ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilledButton(
+                onPressed: _restoring || _busy || _picking || !_valid
+                    ? null
+                    : _save,
+                child: Text(editing ? 'Save' : 'Post'),
               ),
             ),
-            actions: [
-              if (widget.post == null && _draftKey != null)
-                TextButton(
-                  onPressed: _busy ? null : _keepDraft,
-                  child: const Text('Save text draft'),
-                ),
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        if (_text.trim().isNotEmpty || _images.isNotEmpty) {
-                          if (!await confirmAction(
-                                context,
-                                'Close composer? Your text draft may be saved automatically. Unpublished photos will not be kept.',
-                              ) ||
-                              !mounted) {
-                            return;
-                          }
-                        }
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                child: const Text('Cancel'),
+          ],
+        ),
+        body: _restoring
+            ? const LinearProgressIndicator(semanticsLabel: 'Restoring draft')
+            : Column(
+                children: [
+                  if (_busy)
+                    LinearProgressIndicator(
+                      value: _progress,
+                      semanticsLabel: 'Publishing',
+                    ),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SocialImage(
+                              ((_identity?['photo'] as Json?)?['path'] ??
+                                      _identity?['photo_path'])
+                                  as String?,
+                              avatar: true,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (_identity?['display_name']
+                                      case final String name)
+                                    Text(
+                                      name,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                  TextButton.icon(
+                                    onPressed: _busy ? null : _chooseAudience,
+                                    icon: Icon(audience.$3, size: 18),
+                                    label: Text(audience.$1),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          initialValue: _text,
+                          enabled: !_busy,
+                          minLines: 5,
+                          maxLines: null,
+                          maxLength: _bodyLimit,
+                          decoration: const InputDecoration(
+                            hintText: "What's the gist today?",
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                          ),
+                          onChanged: (value) {
+                            setState(() => _text = value);
+                            _queueDraft();
+                          },
+                        ),
+                        for (final image in items(widget.post?['images']))
+                          if (recordId(image['id']) case final int id)
+                            ListTile(
+                              leading: SizedBox(
+                                width: 54,
+                                child: SocialImage(image['path'] as String?),
+                              ),
+                              title: Text(
+                                _removed.contains(id)
+                                    ? 'Marked for removal'
+                                    : 'Published photo',
+                              ),
+                              trailing: IconButton(
+                                tooltip: _removed.contains(id)
+                                    ? 'Keep photo'
+                                    : 'Remove published photo',
+                                onPressed: _busy
+                                    ? null
+                                    : () => setState(() {
+                                        if (!_removed.remove(id)) {
+                                          _removed.add(id);
+                                        } else if (_totalImages > _imageLimit) {
+                                          _removed.add(id);
+                                          _error = 'Remove a new photo before restoring this one.';
+                                        }
+                                      }),
+                                icon: Icon(
+                                  _removed.contains(id)
+                                      ? Icons.undo
+                                      : Icons.close,
+                                ),
+                              ),
+                            ),
+                        for (final image in _images)
+                          ListTile(
+                            leading: FutureBuilder(
+                              future: image.readAsBytes(),
+                              builder: (_, snapshot) => snapshot.hasData
+                                  ? Image.memory(
+                                      snapshot.data!,
+                                      width: 54,
+                                      height: 54,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 160,
+                                    )
+                                  : const Icon(Icons.image_outlined),
+                            ),
+                            title: Text(
+                              image.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: IconButton(
+                              tooltip: 'Remove image',
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() => _images.remove(image)),
+                              icon: const Icon(Icons.close),
+                            ),
+                          ),
+                        if (_error case final String error)
+                          Text(
+                            error,
+                            style: const TextStyle(color: Brand.actionInk),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            tooltip: 'Gallery',
+                            onPressed:
+                                _picking || _busy || _totalImages >= _imageLimit
+                                ? null
+                                : () => _pick(ImageSource.gallery),
+                            icon: const Icon(Icons.photo_library_outlined),
+                          ),
+                          IconButton(
+                            tooltip: 'Camera',
+                            onPressed:
+                                _picking || _busy || _totalImages >= _imageLimit
+                                ? null
+                                : () => _pick(ImageSource.camera),
+                            icon: const Icon(Icons.photo_camera_outlined),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _text.trim().isNotEmpty && _savedDraft == _draft
+                                  ? 'Draft saved'
+                                  : '',
+                              textAlign: TextAlign.end,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              FilledButton(
-                onPressed: _busy || _picking || !_valid ? null : _save,
-                child: Text(widget.post == null ? 'Post' : 'Save'),
-              ),
-            ],
-          ),
-        );
+      ),
+    );
+  }
 }

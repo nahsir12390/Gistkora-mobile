@@ -52,40 +52,53 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
   @override
   Widget build(BuildContext context) {
     ref.watch(keepPushRegistered);
+    final session = ref.watch(sessionProvider);
+    final canUseDating =
+        !session.isLoading &&
+        !session.hasError &&
+        session.value?.capabilities['dating_participation'] == true;
     return Scaffold(
-      body: IndexedStack(
-        index: _tab,
+      body: Stack(
+        fit: StackFit.expand,
         children: [
-          SocialFeed(
-            onDiscover: () => _select(1),
-            notifications: const NotificationBell(),
-          ),
-          if (_loaded.contains(1))
-            PeoplePage(onCommunities: () => _select(3))
-          else
-            const SizedBox.shrink(),
-          if (_loaded.contains(2))
-            const SocialProfile()
-          else
-            const SizedBox.shrink(),
-          if (_loaded.contains(3))
-            _CommunityList(onBack: () => _select(1))
-          else
-            const SizedBox.shrink(),
-          if (_loaded.contains(4))
-            const _DatingLanding()
-          else
-            const SizedBox.shrink(),
-          if (_tab == 5)
-            ChatsPage(
-              onOpenConnections: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const NetworkLists(initialTab: 1),
-                ),
+          IndexedStack(
+            index: _tab,
+            children: [
+              SocialFeed(
+                onDiscover: () => _select(1),
+                liveActive: _tab == 0,
+                onDating: canUseDating ? () => _select(4) : null,
+                notifications: const NotificationBell(),
               ),
-            )
-          else
-            const SizedBox.shrink(),
+              if (_loaded.contains(1))
+                PeoplePage(onCommunities: () => _select(3))
+              else
+                const SizedBox.shrink(),
+              if (_loaded.contains(2))
+                const SocialProfile()
+              else
+                const SizedBox.shrink(),
+              if (_loaded.contains(3))
+                _CommunityList(onBack: () => _select(1))
+              else
+                const SizedBox.shrink(),
+              if (_loaded.contains(4))
+                const _DatingLanding()
+              else
+                const SizedBox.shrink(),
+              if (_tab == 5)
+                ChatsPage(
+                  onOpenConnections: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const NetworkLists(initialTab: 1),
+                    ),
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
+            ],
+          ),
+          FirstPushPrompt(active: _tab == 0),
         ],
       ),
       bottomNavigationBar: DecoratedBox(
@@ -96,7 +109,7 @@ class _SignedInHomeState extends ConsumerState<SignedInHome> {
         child: SafeArea(
           top: false,
           child: SizedBox(
-            height: 70,
+            height: 52 + MediaQuery.textScalerOf(context).scale(12),
             child: Row(
               children: [
                 _NavItem(
@@ -163,7 +176,9 @@ class _NavItem extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
                 curve: Curves.easeOut,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
@@ -186,7 +201,7 @@ class _NavItem extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: color,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   fontSize: 11,
                 ),
               ),
@@ -262,8 +277,18 @@ class _CommunityListState extends ConsumerState<_CommunityList> {
   }
 }
 
+class DatingSettings extends StatelessWidget {
+  const DatingSettings({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const _DatingLanding(settingsOnly: true);
+}
+
 class _DatingLanding extends ConsumerStatefulWidget {
-  const _DatingLanding();
+  const _DatingLanding({this.settingsOnly = false});
+
+  final bool settingsOnly;
 
   @override
   ConsumerState<_DatingLanding> createState() => _DatingLandingState();
@@ -298,9 +323,25 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
         !session.hasError &&
         session.value?.capabilities['dating_participation'] == true;
     final provider = socialData('me/dating/status');
+    final status = allowed ? ref.watch(provider) : null;
+    final data = status?.value;
+    if (!widget.settingsOnly &&
+        status?.isLoading == false &&
+        status?.hasError == false &&
+        data?['participation'] == 'active' &&
+        data?['profile_complete'] == true &&
+        data?['discovery_available'] == true &&
+        data?['eligible_for_future_discovery'] == true) {
+      return _DatingDiscoveryPage(
+        onSettings: () => Navigator.push<void>(
+          context,
+          MaterialPageRoute(builder: (_) => const DatingSettings()),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Dating'),
+        title: Text(widget.settingsOnly ? 'Dating settings' : 'Dating'),
         actions: [
           IconButton(
             tooltip: 'Manage existing matches',
@@ -371,8 +412,12 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                                       participation == 'paused'
                                           ? 'Dating is paused'
                                           : optedIn
-                                          ? 'Dating is active'
-                                          : 'Opt in when you are ready',
+                                          ? data['profile_complete'] != true
+                                                ? 'Complete your dating details to start discovering people.'
+                                                : data['visibility'] == 'hidden'
+                                                ? 'Your dating card is hidden. Change visibility in your dating details.'
+                                                : 'Discovery is currently unavailable.'
+                                          : 'Use your GistKora profile and choose what to share in Dating.',
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodyMedium,
@@ -384,22 +429,6 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        if (participation == 'active' &&
-                            data['profile_complete'] == true &&
-                            data['discovery_available'] == true &&
-                            data['eligible_for_future_discovery'] == true) ...[
-                          BrandButton(
-                            'Discover people',
-                            icon: Icons.explore_outlined,
-                            onPressed: () => Navigator.push(
-                              context,
-                              MaterialPageRoute<void>(
-                                builder: (_) => const _DatingDiscoveryPage(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
                         if (data['matching_available'] == true) ...[
                           Row(
                             children: [
@@ -438,18 +467,28 @@ class _DatingLandingState extends ConsumerState<_DatingLanding> {
                         ],
                         if (!optedIn)
                           BrandButton(
-                            'Start Dating',
+                            'Activate Dating Mode',
+                            icon: Icons.favorite_border,
                             onPressed: _busy
                                 ? null
-                                : () => _change('participation', {
-                                    'opted_in': true,
-                                  }),
+                                : () async {
+                                    await Navigator.push<void>(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const _DatingProfileEditor(
+                                              activate: true,
+                                            ),
+                                      ),
+                                    );
+                                    if (mounted) ref.invalidate(provider);
+                                  },
                           )
                         else ...[
                           BrandButton(
                             data['profile_complete'] == true
                                 ? 'Edit dating profile'
-                                : 'Set up dating profile',
+                                : 'Continue setup',
                             onPressed: _busy
                                 ? null
                                 : () async {
@@ -602,7 +641,9 @@ final datingPhotoPickerProvider = Provider<Future<XFile?> Function()>((ref) {
 });
 
 class _DatingProfileEditor extends ConsumerStatefulWidget {
-  const _DatingProfileEditor();
+  const _DatingProfileEditor({this.activate = false});
+
+  final bool activate;
 
   @override
   ConsumerState<_DatingProfileEditor> createState() =>
@@ -613,6 +654,11 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
   final _bio = TextEditingController();
   final _datingName = TextEditingController();
   bool _shareBiography = false;
+  bool _useMainName = false;
+  String? _mainName;
+  Json? _mainSources;
+  bool _shareMainPhoto = false, _shareMainBio = false;
+  final _sharedMainInterests = <int>{};
   final _location = TextEditingController();
   String? _state;
   DateTime? _birth;
@@ -672,6 +718,8 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
         );
       }
       if (!mounted) return;
+      if (!remove) _shareMainPhoto = false;
+      ref.read(datingRevision.notifier).changed();
       ref.invalidate(protectedMedia('/api/v1/me/dating/photo'));
       ref.invalidate(socialData('me/dating/profile'));
       socialMessage(
@@ -712,6 +760,10 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
 
   Future<void> _save() async {
     if (_busy || !_form.currentState!.validate() || _intention == null) return;
+    if (_useMainName && (_mainName?.trim().isEmpty ?? true)) {
+      socialMessage(context, 'Add a display name to your main profile first.');
+      return;
+    }
     if (_birth == null) {
       socialMessage(context, 'Select your date of birth.');
       return;
@@ -725,10 +777,25 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
             method: 'PATCH',
             body: {
               'biography': _bio.text.trim(),
-              'dating_display_name': _datingName.text.trim().isEmpty
-                  ? null
-                  : _datingName.text.trim(),
-              'share_biography': _shareBiography,
+              if (widget.activate) 'activate': true,
+              if (_useMainName) ...{
+                'use_main_display_name': true,
+                'previewed_display_name': _mainName,
+              },
+              if (!_useMainName)
+                'dating_display_name': _datingName.text.trim().isEmpty
+                    ? null
+                    : _datingName.text.trim(),
+              'share_biography': _shareBiography && !_shareMainBio,
+              if (_mainSources case final Json source)
+                'main_sources': {
+                  'photo_revision': _shareMainPhoto
+                      ? source['photo_revision']
+                      : null,
+                  'bio_revision': _shareMainBio ? source['bio_revision'] : null,
+                  'interests_revision': source['interests_revision'],
+                  'interest_ids': _sharedMainInterests.toList(),
+                },
               if (!_birthLocked) 'birth_date': _date(_birth!),
               'location': '${_location.text.trim()}, $_state',
               'dating_intention_id': _intention,
@@ -738,6 +805,7 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
       if (!mounted) return;
       ref.invalidate(socialData('me/dating/profile'));
       ref.invalidate(socialData('me/dating/status'));
+      ref.read(datingRevision.notifier).changed();
       Navigator.pop(context);
     } catch (error) {
       if (mounted) socialMessage(context, socialError(error));
@@ -751,7 +819,11 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
     final profile = ref.watch(socialData('me/dating/profile'));
     final intentions = ref.watch(_datingIntentions);
     return Scaffold(
-      appBar: AppBar(title: const Text('Dating profile')),
+      appBar: AppBar(
+        title: Text(
+          widget.activate ? 'Activate Dating Mode' : 'Dating profile',
+        ),
+      ),
       body: profile.when(
         loading: () => const BrandSkeleton(),
         error: (error, _) => BrandState(
@@ -768,6 +840,22 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
             _bio.text = data['biography'] as String? ?? '';
             _datingName.text = data['dating_display_name'] as String? ?? '';
             _shareBiography = data['share_biography'] == true;
+            _mainName = data['main_display_name'] as String?;
+            _mainSources = data['main_sources'] as Json?;
+            _shareMainPhoto = _mainSources?['photo_selected'] == true;
+            _shareMainBio = _mainSources?['bio_selected'] == true;
+            final available = items(_mainSources?['interests'])
+                .map((interest) => recordId(interest['id']))
+                .whereType<int>()
+                .toSet();
+            _sharedMainInterests.addAll(
+              (_mainSources?['interest_ids'] as List? ?? [])
+                  .map(recordId)
+                  .whereType<int>()
+                  .where(available.contains),
+            );
+            _useMainName =
+                widget.activate || data['use_main_display_name'] == true;
             _birth = DateTime.tryParse(data['birth_date']?.toString() ?? '');
             _birthLocked = _birth != null;
             final savedLocation = data['location'] as String? ?? '';
@@ -776,7 +864,7 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                 ? savedLocation.split(',').first.trim()
                 : '';
             _intention = recordId(data['dating_intention_id']);
-            _visible = data['visibility'] == 'discoverable';
+            _visible = widget.activate || data['visibility'] == 'discoverable';
           }
           return intentions.when(
             loading: () => const BrandSkeleton(),
@@ -881,21 +969,47 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                             ),
                             const SizedBox(height: 12),
                             section('About you', [
-                              TextFormField(
-                                controller: _datingName,
-                                enabled: !_busy,
-                                maxLength: 50,
-                                buildCounter: (
-                                  _, {
-                                  required currentLength,
-                                  required isFocused,
-                                  maxLength,
-                                }) => null,
-                                decoration: const InputDecoration(
-                                  labelText: 'Dating display name',
-                                  hintText: 'Name shown in dating',
+                              if (_useMainName)
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.person_outline),
+                                  title: Text(
+                                    _mainName ??
+                                        'Main profile name unavailable',
+                                  ),
+                                  subtitle: const Text(
+                                    'Your main profile name appears in Dating Mode.',
+                                  ),
+                                )
+                              else ...[
+                                TextFormField(
+                                  controller: _datingName,
+                                  enabled: !_busy,
+                                  maxLength: 50,
+                                  buildCounter: (
+                                    _, {
+                                    required currentLength,
+                                    required isFocused,
+                                    maxLength,
+                                  }) => null,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Dating display name',
+                                    hintText: 'Name shown in dating',
+                                  ),
                                 ),
-                              ),
+
+                                if (_mainName case final String name)
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => setState(
+                                            () => _useMainName = true,
+                                          ),
+                                    child: Text(
+                                      'Use $name from my main profile',
+                                    ),
+                                  ),
+                              ],
                               const SizedBox(height: 12),
                               TextFormField(
                                 controller: _bio,
@@ -904,10 +1018,12 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                                 maxLines: 4,
                                 enabled: !_busy,
                                 decoration: const InputDecoration(
-                                  labelText: 'About me',
+                                  labelText:
+                                      'About me (optional in Dating Mode)',
                                 ),
                                 validator: (value) =>
-                                    (value ?? '').trim().isEmpty
+                                    !_useMainName &&
+                                        (value ?? '').trim().isEmpty
                                     ? 'Enter a short biography.'
                                     : null,
                               ),
@@ -1011,6 +1127,87 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                               const SizedBox(height: 12),
                             ]),
                             const SizedBox(height: 12),
+                            if (_mainSources case final Json source) ...[
+                              section('Share from your main profile', [
+                                const Text(
+                                  'These choices apply only in Dating Mode.',
+                                ),
+                                if (source['photo_path']
+                                    case final String path) ...[
+                                  const SizedBox(height: 12),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: SocialImage(
+                                      path,
+                                      avatar: true,
+                                      avatarSize: 80,
+                                    ),
+                                  ),
+                                  SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const Text(
+                                      'Use this photo in Dating',
+                                    ),
+                                    subtitle: Text(
+                                      data['photo_path'] != null
+                                          ? 'Remove your dating-only photo to use this one.'
+                                          : 'A new main photo requires your approval.',
+                                    ),
+                                    value: _shareMainPhoto,
+                                    onChanged:
+                                        _busy ||
+                                            data['photo_path'] != null ||
+                                            (!_shareMainPhoto &&
+                                                !ref
+                                                    .watch(protectedMedia(path))
+                                                    .hasValue)
+                                        ? null
+                                        : (value) => setState(
+                                            () => _shareMainPhoto = value,
+                                          ),
+                                  ),
+                                ],
+                                if (source['bio_revision'] != null)
+                                  SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const Text(
+                                      'Share this biography in Dating',
+                                    ),
+                                    subtitle: Text(
+                                      source['biography'] as String? ?? '',
+                                    ),
+                                    value: _shareMainBio,
+                                    onChanged: _busy
+                                        ? null
+                                        : (value) => setState(() {
+                                            _shareMainBio = value;
+                                            if (value) _shareBiography = false;
+                                          }),
+                                  ),
+                                for (final interest in items(
+                                  source['interests'],
+                                ))
+                                  if (recordId(interest['id'])
+                                      case final int id)
+                                    CheckboxListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      controlAffinity:
+                                          ListTileControlAffinity.leading,
+                                      title: Text(interest['name'] as String),
+                                      value: _sharedMainInterests.contains(id),
+                                      onChanged: _busy
+                                          ? null
+                                          : (value) => setState(() {
+                                              if (value == true) {
+                                                _sharedMainInterests.add(id);
+                                              } else {
+                                                _sharedMainInterests.remove(id);
+                                              }
+                                            }),
+                                    ),
+                              ]),
+                              const SizedBox(height: 12),
+                            ],
                             section('Dating privacy', [
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -1019,7 +1216,7 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                                   'Show your bio to eligible people.',
                                 ),
                                 value: _shareBiography,
-                                onChanged: _busy
+                                onChanged: _busy || _shareMainBio
                                     ? null
                                     : (value) => setState(
                                         () => _shareBiography = value,
@@ -1053,7 +1250,11 @@ class _DatingProfileEditorState extends ConsumerState<_DatingProfileEditor> {
                         child: SizedBox(
                           width: double.infinity,
                           child: BrandButton(
-                            _busy ? 'Saving...' : 'Save dating profile',
+                            _busy
+                                ? 'Saving...'
+                                : widget.activate
+                                ? 'Activate Dating Mode'
+                                : 'Save dating profile',
                             onPressed: _busy ? null : _save,
                           ),
                         ),
@@ -1307,7 +1508,9 @@ class _DatingPreferencesEditorState
 }
 
 class _DatingDiscoveryPage extends ConsumerStatefulWidget {
-  const _DatingDiscoveryPage();
+  const _DatingDiscoveryPage({this.onSettings});
+
+  final VoidCallback? onSettings;
 
   @override
   ConsumerState<_DatingDiscoveryPage> createState() =>
@@ -1442,15 +1645,31 @@ class _DatingDiscoveryPageState extends ConsumerState<_DatingDiscoveryPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Find your spark'),
+        bottom: matchingAvailable
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(48),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    const BrandChip('Discover'),
+                    TextButton(
+                      onPressed: () => _openActivity(matches: false),
+                      child: const Text('My likes'),
+                    ),
+                    TextButton(
+                      onPressed: () => _openActivity(matches: true),
+                      child: const Text('Matches'),
+                    ),
+                  ],
+                ),
+              )
+            : null,
         actions: [
-          if (matchingAvailable)
-            PopupMenuButton<bool>(
-              tooltip: 'Dating activity',
-              onSelected: (matches) => _openActivity(matches: matches),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: false, child: Text('My likes')),
-                PopupMenuItem(value: true, child: Text('Matches')),
-              ],
+          if (widget.onSettings case final VoidCallback settings)
+            IconButton(
+              tooltip: 'Dating settings',
+              icon: const Icon(Icons.tune_rounded),
+              onPressed: settings,
             ),
           IconButton(
             tooltip: 'Refresh discovery',
@@ -1485,14 +1704,33 @@ class _DatingDiscoveryPageState extends ConsumerState<_DatingDiscoveryPage> {
                 return BrandState(
                   'No new sparks yet',
                   'Try adjusting your dating preferences or check again later.',
-                  action: BrandButton(
-                    'Refresh',
-                    onPressed: () {
-                      setState(() => _cursor = null);
-                      ref.invalidate(
-                        homeDataProvider(('dating/discover', null)),
-                      );
-                    },
+                  action: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      BrandButton(
+                        'Dating preferences',
+                        onPressed: () async {
+                          await Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const _DatingPreferencesEditor(),
+                            ),
+                          );
+                          if (!mounted) return;
+                          setState(() => _cursor = null);
+                          ref.read(datingRevision.notifier).changed();
+                        },
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() => _cursor = null);
+                          ref.invalidate(
+                            homeDataProvider(('dating/discover', null)),
+                          );
+                        },
+                        child: const Text('Refresh'),
+                      ),
+                    ],
                   ),
                 );
               }
@@ -1604,6 +1842,22 @@ class _DatingDiscoveryPageState extends ConsumerState<_DatingDiscoveryPage> {
                                         .bodyMedium,
                                   ),
                                 ],
+                                if (items(candidate['interests'])
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final interest in items(
+                                        candidate['interests'],
+                                      ))
+                                        if (interest['name']
+                                            case final String name)
+                                          BrandChip(name),
+                                    ],
+                                  ),
+                                ],
                                 const SizedBox(height: 16),
                                 Row(
                                   children: [
@@ -1683,9 +1937,18 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
 
   Future<void> _connect(Json row, String action) async {
     final peer = recordId(row['peer_user_id']);
-    if (_busy || peer == null) return;
+    final owner = ref.read(sessionProvider).value;
+    if (_busy || peer == null || owner == null || owner.restricted) return;
     setState(() => _busy = true);
     try {
+      final introduction = action == 'request'
+          ? await composeConnectionIntroduction(context)
+          : null;
+      if ((action == 'request' && introduction == null) ||
+          !mounted ||
+          !identical(owner, ref.read(sessionProvider).value)) {
+        return;
+      }
       await ref
           .read(authRepositoryProvider)
           .accountData(
@@ -1693,6 +1956,9 @@ class _DatingActivityPageState extends ConsumerState<_DatingActivityPage> {
                 ? 'users/$peer/connection'
                 : 'users/$peer/connection/$action',
             method: action == 'request' ? 'PUT' : 'POST',
+            body: introduction?.isNotEmpty == true
+                ? {'introduction': introduction}
+                : null,
           );
       if (!mounted) return;
       ref.read(networkRevision.notifier).changed();

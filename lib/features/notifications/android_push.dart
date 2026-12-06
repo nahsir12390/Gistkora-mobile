@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../auth/session.dart';
 import '../social/social_api.dart';
@@ -224,6 +225,84 @@ final keepPushRegistered = Provider.autoDispose<void>((ref) {
   });
   unawaited(sync());
 });
+
+class FirstPushPrompt extends ConsumerStatefulWidget {
+  const FirstPushPrompt({super.key, required this.active});
+
+  final bool active;
+
+  @override
+  ConsumerState<FirstPushPrompt> createState() => _FirstPushPromptState();
+}
+
+class _FirstPushPromptState extends ConsumerState<FirstPushPrompt> {
+  static const _key = 'gistkora_phone_alert_prompt_v1';
+  bool _checking = false;
+
+  Future<void> _ask(AccountSession owner) async {
+    bool current() =>
+        mounted &&
+        widget.active &&
+        identical(ref.read(sessionProvider).asData?.value, owner);
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!mounted || !current() || preferences.getBool(_key) == true) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      final enable = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Enable phone alerts?'),
+          content: const Text(
+            'Get alerts for messages and activity while GistKora is closed. You can change this later in Activity.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Not now'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Enable alerts'),
+            ),
+          ],
+        ),
+      );
+      if (!current()) return;
+      await preferences.setBool(_key, true);
+      if (!current() || enable != true) return;
+      final registration = ref.read(_registration);
+      if (registration == null) return;
+      await registration.setEnabled(true);
+      if (current()) ref.invalidate(pushPreference);
+    } catch (error) {
+      if (mounted && current()) {
+        final message = error is _PushSettingError
+            ? error.message
+            : 'Could not enable phone alerts. Try again from Activity.';
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      _checking = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = ref.watch(sessionProvider);
+    if (widget.active &&
+        _available(session) &&
+        ref.watch(pushPreference).asData?.value == false &&
+        !_checking) {
+      final owner = session.asData!.value!;
+      _checking = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_ask(owner));
+      });
+    }
+    return const SizedBox.shrink();
+  }
+}
 
 class PushSettingsButton extends ConsumerStatefulWidget {
   const PushSettingsButton({super.key});
